@@ -1,5 +1,7 @@
 import importlib.util
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -60,3 +62,12 @@ def test_watchdog_detects_missing_and_expired_heartbeats(tmp_path, monkeypatch):
     assert "public" not in monitor.watch(mark)
     assert "public" in monitor.watch(mark + monitor.STALE["public"] + 1)
     assert "recovery" in monitor.watch(mark)
+
+
+def test_weekly_schedule_allows_two_hours_for_completion():
+    berlin = ZoneInfo("Europe/Berlin")
+    latest = datetime(2026, 11, 29, 4, 30, tzinfo=berlin)
+    before = datetime(2026, 11, 29, 6, 29, tzinfo=berlin)
+    after = before.replace(minute=30)
+    assert monitor.expected_weekly_attempt(before.timestamp()) == latest.replace(day=22).timestamp()
+    assert monitor.expected_weekly_attempt(after.timestamp()) == latest.timestamp()

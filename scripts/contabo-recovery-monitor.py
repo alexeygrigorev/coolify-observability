@@ -21,6 +21,7 @@ import tarfile
 import tempfile
 import time
 from urllib.request import urlopen
+from zoneinfo import ZoneInfo
 
 
 HOME = Path.home()
@@ -135,6 +136,16 @@ def check_public():
         return {url: error for url, error in pool.map(probe, PUBLIC) if error}
 
 
+def expected_weekly_attempt(now):
+    local = datetime.fromtimestamp(now, ZoneInfo("Europe/Berlin"))
+    sunday = (local - timedelta(days=(local.weekday() + 1) % 7)).replace(
+        hour=4, minute=30, second=0, microsecond=0,
+    )
+    if local < sunday + timedelta(hours=2):
+        sunday -= timedelta(days=7)
+    return sunday.timestamp()
+
+
 def check_recovery(now):
     failures = {}
     try:
@@ -157,6 +168,8 @@ def check_recovery(now):
         success = dict(line.split("=", 1) for line in (directory / "last_success.env").read_text().splitlines())
         if attempt.get("LAST_RESULT") != "pass":
             failures["weekly drill result"] = "Latest restore did not pass"
+        if int(attempt["LAST_RUN"]) < expected_weekly_attempt(now):
+            failures["weekly drill schedule"] = "No completed attempt since Sunday's 04:30 Berlin schedule"
         if now - int(success["LAST_SUCCESS"]) > 8 * 86400:
             failures["weekly drill age"] = "No successful four-database restore within 8 days"
     except (OSError, KeyError, ValueError):
