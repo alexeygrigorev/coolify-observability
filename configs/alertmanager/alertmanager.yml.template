@@ -4,21 +4,14 @@
 # Placeholders below are replaced on-host; this file is safe to commit review.
 # Real (non-drill) alerts -> prod-real receiver: dev@dtcdev.click only.
 # Drills (drill=true label or *_canary alertname) -> dev-only: dev@dtcdev.click.
-# Slowness (class A10, f5d8e22b AC3) -> slowness-dev ONLY: dev@dtcdev.click
-# from alerts@dtcdev.click (its own SES account) — never prod-real.
-# No real prod alert is muted. send_resolved: true on every email_config that
-# delivers to dev@dtcdev.click (AC5).
+# Slowness (class A10) uses a separate receiver and subject. All email is
+# sent via the authorized alerts@dtcdev.click SES identity to dev@dtcdev.click.
 
 global:
   resolve_timeout: 5m
-  # Injected on-host:
-  # smtp_smarthost: 'email-smtp.eu-west-1.amazonaws.com:587'
-  # smtp_from: 'noreply@datatalks.club'
-  # smtp_auth_username: '<from /etc/msmtprc user>'
-  # smtp_auth_password: '<from /etc/msmtprc password>'
-  # smtp_require_tls: true
+  # The installer fills these values from the alerts account in /etc/msmtprc.
   smtp_smarthost: '__SMTP_SMARTHOST__'
-  smtp_from: 'noreply@datatalks.club'
+  smtp_from: 'alerts@dtcdev.click'
   smtp_auth_username: '__SMTP_USER__'
   smtp_auth_password: '__SMTP_PASSWORD__'
   smtp_require_tls: true
@@ -46,12 +39,7 @@ route:
   # Drill/canary routes above keep precedence.
   - matchers: [ 'alertname="A1_https_down"' ]
     receiver: 'obs-log'
-  # f5d8e22b AC3: every slowness alert (class A10 — both the prod and the dev
-  # p95 rule) pages dev@dtcdev.click ONLY, from alerts@dtcdev.click (its own
-  # SES account, injected below), with RECOVERED and repeat <=1/h. Before this
-  # route the prod p95 rule fell through to prod-real (alexey@ + dev@) with the
-  # global noreply@ sender, violating AC3's "mail ONLY to dev@ from alerts@".
-  # Drills keep precedence over this route.
+  # Both A10 rules use the slowness subject. Drills keep precedence.
   - matchers: [ 'class="A10"' ]
     receiver: 'slowness-dev'
   # t1885u/3bf25bda (2026-10-29, deployed): remaining warning-severity alerts
@@ -96,16 +84,9 @@ receivers:
       {{ range .Alerts }}{{ .Status }} {{ .Labels.alertname }} ({{ .Labels.class }}){{ if .Labels.host }} host={{ .Labels.host }}{{ end }}{{ if .Labels.mountpoint }} mount={{ .Labels.mountpoint }}{{ end }}{{ if .Labels.instance }} instance={{ .Labels.instance }}{{ end }}: {{ .Annotations.summary }} — {{ .Annotations.description }}
       {{ end }}
 
-# f5d8e22b AC3: slowness receiver. Per-config smarthost/auth/from override the
-# globals so mail goes out from alerts@dtcdev.click via its own SES account
-# (the same account the probe-leg monitors use), to dev@dtcdev.click ONLY.
 - name: 'slowness-dev'
   email_configs:
   - to: 'dev@dtcdev.click'
-    from: 'alerts@dtcdev.click'
-    smarthost: '__SMTP_ALERTS_SMARTHOST__'
-    auth_username: '__SMTP_ALERTS_USER__'
-    auth_password: '__SMTP_ALERTS_PASSWORD__'
     send_resolved: true
     headers:
       Subject: '[SLOWNESS {{ .Status | toUpper }}] {{ .GroupLabels.alertname }} ({{ .GroupLabels.class }}){{ if .GroupLabels.host }} {{ .GroupLabels.host }}{{ end }}'

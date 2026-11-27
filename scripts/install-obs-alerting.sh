@@ -35,12 +35,10 @@ ssh "$HOST" 'sudo mv /tmp/docker-compose.yml.new /data/obs/docker-compose.yml &&
 
 # Inject SMTP creds on-host from /etc/msmtprc (root 600) without printing values.
 # msmtprc holds per-account blocks (account <name>: host/port/user/password).
-# The global block uses the primary SES account (noreply@datatalks.club); the
-# `alerts` account (alerts@dtcdev.click, f5d8e22b AC3 slowness sender) fills
-# the slowness-dev receiver placeholders. AM runs as nobody (65534): chown so
-# AM can read, others (non-root) cannot.
+# Use the alerts SES account for all email receivers. Alertmanager runs as
+# nobody (65534), so the rendered file must be readable by that user.
 ssh "$HOST" 'sudo python3 - <<PY
-import re, os, stat
+import re, os
 src = open("/etc/msmtprc").read()
 defaults, accounts, cur = {}, {}, None
 for line in src.splitlines():
@@ -65,26 +63,21 @@ def resolve(name):
     merged.update(accounts.get(name, {}))
     return merged
 
-primary = accounts.get("ses") or next((a for a in accounts.values() if a.get("host")), {})
-assert primary.get("host") and primary.get("user"), "primary SES account missing in msmtprc"
+assert "alerts" in accounts, "alerts account missing in msmtprc"
 alerts = resolve("alerts")
-assert alerts.get("host") and alerts.get("user") and alerts.get("password"), "alerts account missing in msmtprc (AC3 slowness sender)"
+assert all(alerts.get(k) for k in ("host", "user", "password")), "alerts SES credentials incomplete"
 tmpl = open("/tmp/alertmanager.yml.template").read()
 assert "__SMTP_SMARTHOST__" in tmpl, "template mismatch"
-phost, pport = primary["host"], primary.get("port", "587")
-puser, ppw = primary["user"], primary.get("password", "")
 ahost, aport = alerts["host"], alerts.get("port", "587")
 auser, apw = alerts["user"], alerts["password"]
-out = tmpl.replace("__SMTP_SMARTHOST__", phost + ":" + pport)
-out = out.replace("__SMTP_USER__", puser).replace("__SMTP_PASSWORD__", ppw)
-out = out.replace("__SMTP_ALERTS_SMARTHOST__", ahost + ":" + aport)
-out = out.replace("__SMTP_ALERTS_USER__", auser).replace("__SMTP_ALERTS_PASSWORD__", apw)
+out = tmpl.replace("__SMTP_SMARTHOST__", ahost + ":" + aport)
+out = out.replace("__SMTP_USER__", auser).replace("__SMTP_PASSWORD__", apw)
 assert "__SMTP_" not in out, "unreplaced placeholder"
 p = "/data/obs/alertmanager/alertmanager.yml"
 open(p, "w").write(out)
 os.chmod(p, 0o600)
 os.chown(p, 65534, 65534)
-print("wrote %s mode=600 owner=65534 user_len=%d pw_len=%d alerts_user_len=%d alerts_pw_len=%d" % (p, len(puser), len(ppw), len(auser), len(apw)))
+print("wrote %s mode=600 owner=65534" % p)
 PY'
 ssh "$HOST" 'sudo rm -f /tmp/alertmanager.yml.template; sudo ls -l /data/obs/alertmanager/ /data/obs/configs/blackbox/ /data/obs/rules/'
 

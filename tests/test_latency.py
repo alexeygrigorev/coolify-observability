@@ -115,7 +115,7 @@ def test_alb_export_script_readonly():
 
 def test_a10_ac3_dev_only_route_and_hysteresis():
     """f5d8e22b AC3: slowness mail goes ONLY to dev@dtcdev.click from
-    alerts@dtcdev.click (never prod-real / global noreply@), and the native
+    the global alerts@dtcdev.click SES sender, and the native
     p95 rules hold a recovery hysteresis band at 2.0s."""
     tmpl = (ROOT / "configs" / "alertmanager" / "alertmanager.yml.template").read_text()
     import yaml
@@ -135,15 +135,17 @@ def test_a10_ac3_dev_only_route_and_hysteresis():
     emails = slow["email_configs"]
     assert len(emails) == 1
     assert emails[0]["to"] == "dev@dtcdev.click"
-    assert emails[0]["from"] == "alerts@dtcdev.click"
     assert emails[0]["send_resolved"] is True
-    assert emails[0]["smarthost"] == "__SMTP_ALERTS_SMARTHOST__"
-    assert emails[0]["auth_username"] == "__SMTP_ALERTS_USER__"
-    assert emails[0]["auth_password"] == "__SMTP_ALERTS_PASSWORD__"
+    for receiver in recv.values():
+        for email in receiver.get("email_configs", []):
+            assert not {"from", "smarthost", "auth_username", "auth_password"} & email.keys()
     # prod-real must never receive slowness: class A10 route -> slowness-dev only
     prod_tos = [e["to"] for e in recv["prod-real"]["email_configs"]]
     assert prod_tos == ["dev@dtcdev.click"]
-    assert cfg["global"]["smtp_from"] == "noreply@datatalks.club"
+    assert cfg["global"]["smtp_from"] == "alerts@dtcdev.click"
+    assert cfg["global"]["smtp_smarthost"] == "__SMTP_SMARTHOST__"
+    assert cfg["global"]["smtp_auth_username"] == "__SMTP_USER__"
+    assert cfg["global"]["smtp_auth_password"] == "__SMTP_PASSWORD__"
     # remaining warnings stay dev-only (t1885u), below the A10 route so the dev
     # p95 warning keeps its alerts@ sender
     warn_routes = [r for r in routes if 'severity="warning"' in str(r.get("matchers", []))]
@@ -162,6 +164,6 @@ def test_a10_ac3_dev_only_route_and_hysteresis():
         assert "max by (service)" in expr  # keeps the alert label set stable
 
     installer = (ROOT / "scripts" / "install-obs-alerting.sh").read_text()
-    for ph in ("__SMTP_ALERTS_SMARTHOST__", "__SMTP_ALERTS_USER__", "__SMTP_ALERTS_PASSWORD__"):
+    for ph in ("__SMTP_SMARTHOST__", "__SMTP_USER__", "__SMTP_PASSWORD__"):
         assert ph in installer
     assert "resolve(\"alerts\")" in installer
