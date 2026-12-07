@@ -26,3 +26,47 @@ groups:
     annotations:
       summary: "A7 ERROR burst (>50 ERROR logs per 2m per host)"
       description: "Error-burst path; drill uses canary ERROR injection in Docker suite, prod drill is pipeline-gap only."
+
+# t4278u/t4279u (2026-12-07): user-flow and site-wide 5xx alerts on production
+# website gunicorn access logs (nax9srpks6z7w1jgpebiuwuo / d18vjytnnuq6xyzi71ulnnhk).
+# Group interval 5m makes vmalert's automatic _time:5m window exactly 5 minutes.
+# Grouping by (host, flow, drill) preserves drill="true" on synthetic drill logs
+# (routing to dev-only) while omitting drill on real logs (routing to prod-real -> dev@).
+- name: obs-uf-user-flows
+  type: vlogs
+  interval: 5m
+  rules:
+  - alert: UF_user_flow_5xx
+    expr: |
+      container_name:~"^(nax9srpks6z7w1jgpebiuwuo|d18vjytnnuq6xyzi71ulnnhk)(-|$)"
+      | extract_regexp "\"(?P<method>GET|POST) (?P<raw_path>/[^?\\s\"]+)[^\"]* HTTP/[0-9.]+\" (?P<status>5[0-9]{2}) "
+      | filter raw_path:~"^(/courses/register/|/accounts/signup|/accounts/login|/accounts/google/|/academy/api/(signup|confirm)|/academy/.*(signup|register)|/events/[^/]+/[^/]+/register|/events/[^/]+/register)"
+      | copy raw_path as flow
+      | replace_regexp ("^/courses/register/finish/.*", "courses_register_finish") at flow
+      | replace_regexp ("^/courses/register/.*", "courses_register") at flow
+      | replace_regexp ("^/accounts/signup.*", "accounts_signup") at flow
+      | replace_regexp ("^/accounts/login.*", "accounts_login") at flow
+      | replace_regexp ("^/accounts/google/.*", "accounts_google") at flow
+      | replace_regexp ("^/academy/.*", "academy_signup") at flow
+      | replace_regexp ("^/events/.*/register.*", "event_register") at flow
+      | stats by (host, flow, drill) count() as err_count
+      | filter err_count:>=3
+    labels:
+      severity: critical
+      class: UF
+    annotations:
+      summary: "UF user-flow 5xx on {{ $labels.flow }} ({{ $labels.host }}): {{ $value }} in 5m"
+      description: "Production website returned {{ $value }} HTTP 5xx responses in 5m on critical user flow {{ $labels.flow }} (host {{ $labels.host }}). Inspect VictoriaLogs for tracebacks; no tokens, emails, or query strings are included."
+  - alert: UF_site_5xx_any
+    expr: |
+      container_name:~"^(nax9srpks6z7w1jgpebiuwuo|d18vjytnnuq6xyzi71ulnnhk)(-|$)"
+      | extract_regexp "\"[A-Z]+ /[^\\s\"]* HTTP/[0-9.]+\" (?P<status>5[0-9]{2}) "
+      | filter status:~"^5[0-9]{2}$"
+      | stats by (host, drill) count() as err_count
+      | filter err_count:>=10
+    labels:
+      severity: critical
+      class: UF
+    annotations:
+      summary: "UF website 5xx burst on {{ $labels.host }}: {{ $value }} in 5m"
+      description: "Production website containers returned {{ $value }} HTTP 5xx responses across all paths in 5m on {{ $labels.host }}. Inspect VictoriaLogs for affected paths and tracebacks."

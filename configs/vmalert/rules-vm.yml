@@ -332,6 +332,12 @@ groups:
 - name: obs-f4-infra-health
   interval: 30s
   rules:
+  # Blind spot (2026-12-07 outage, t4278u/t4279u): Traefik drops Docker-unhealthy
+  # containers from its load-balancer pool instead of emitting
+  # traefik_service_server_up == 0. When every backend container is unhealthy,
+  # the traefik_service_server_up series disappears completely, so this rule
+  # never fires. Kept for non-Docker/file backends that do report 0;
+  # F4_no_healthy_backend below closes the zero-healthy-container blind spot.
   - alert: F4_all_backends_down
     expr: max by (host, service) (traefik_service_server_up) == 0
     for: 20s
@@ -341,6 +347,35 @@ groups:
     annotations:
       summary: "F4 all Traefik backends down for {{ $labels.service }} on {{ $labels.host }}"
       description: "Traefik reports no healthy backend for this service. Check the app, proxy, and recent deploy; this alert routes through the real-incident email receiver."
+  # t4278u/t4279u (2026-12-07): closes F4_all_backends_down blind spot where
+  # Traefik drops unhealthy Docker backends and emits no server_up=0 series.
+  # Fires within 2m (30s interval + 1m for + 30s group_wait) when either:
+  #   1. A production website service (nax9*/d18v*) had traffic in the last 15m
+  #      and cAdvisor reports zero healthy website containers (container_health_state==1), OR
+  #   2. Production website routers/services sustain >0.5 5xx/s over 1m at Traefik.
+  # Grouping by (host, drill) keeps synthetic drill=true series isolated to dev-only.
+  - alert: F4_no_healthy_backend
+    expr: |
+      (
+        (
+          sum by (host, drill) (increase(traefik_router_requests_total{service=~".*nax9.*|.*d18v.*"}[15m])) > 0
+        )
+        unless on (host, drill)
+        (
+          count by (host, drill) (container_health_state{name=~"nax9.*|d18v.*"} == 1) > 0
+        )
+      )
+      or
+      (
+        sum by (host, drill) (rate(traefik_router_requests_total{service=~".*nax9.*|.*d18v.*",code=~"5.."}[1m])) > 0.5
+      )
+    for: 1m
+    labels:
+      severity: critical
+      class: F4
+    annotations:
+      summary: "F4 production website has zero healthy backends or sustained 5xx on {{ $labels.host }}"
+      description: "Production website service (nax9/d18v) on {{ $labels.host }} either has zero healthy Docker containers (cAdvisor container_health_state==1 absent despite recent traffic) or is sustaining >0.5 5xx/s at Traefik for 1m."
   - alert: F4_5xx_rate_high
     expr: sum by (host, router) (rate(traefik_router_requests_total{code=~"502|503|504"}[1m])) > 1
     for: 1m
