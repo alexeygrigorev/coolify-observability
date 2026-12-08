@@ -35,7 +35,7 @@ DATABASES = ("CMP", "AISHL", "Website", "Relay")
 PUBLIC = (
     "https://courses.datatalks.club/",
     "https://dev.courses.datatalks.club/",
-    "https://prod.datatalks.club/",
+    "https://datatalks.club/",
     "https://aishippinglabs.com/ping",
     "https://www.aishippinglabs.com/ping",
     "https://dev.aishippinglabs.com/ping",
@@ -132,8 +132,12 @@ def check_public():
                 "--output", "/dev/null", "--write-out", "%{http_code}", url,
             ], timeout=12).decode()
             return url, None if 200 <= int(result) < 400 else f"HTTP {result}"
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == 6:
+                return url, "Monitor misconfiguration: hostname does not resolve"
+            return url, "HTTPS or response timeout"
         except (OSError, subprocess.SubprocessError, ValueError):
-            return url, "DNS, HTTPS, or response timeout"
+            return url, "HTTPS or response timeout"
     with ThreadPoolExecutor(max_workers=len(PUBLIC)) as pool:
         return {url: error for url, error in pool.map(probe, PUBLIC) if error}
 

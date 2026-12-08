@@ -130,3 +130,40 @@ def test_check_recovery_accepts_in_progress_cmp_upload_with_confirmed_fallback(t
     # Once the unconfirmed CMP upload ages past the 10m grace, recovery must alert.
     failures = monitor.check_recovery(now + monitor.DUMP_UPLOAD_GRACE + 60)
     assert "dump CMP" in failures
+
+
+def test_public_targets_use_canonical_production_url():
+    assert "https://datatalks.club/" in monitor.PUBLIC
+    assert "https://prod.datatalks.club/" not in monitor.PUBLIC
+
+
+def test_check_public_distinguishes_dns_misconfiguration_from_outage(monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(
+        monitor,
+        "PUBLIC",
+        (
+            "https://ok.example/",
+            "https://missing.example/",
+            "https://timeout.example/",
+            "https://error.example/",
+        ),
+    )
+
+    def fake_command(args, data=None, timeout=45):
+        url = args[-1]
+        if url == "https://ok.example/":
+            return b"200"
+        if url == "https://missing.example/":
+            raise subprocess.CalledProcessError(6, args)
+        if url == "https://timeout.example/":
+            raise subprocess.CalledProcessError(28, args)
+        return b"503"
+
+    monkeypatch.setattr(monitor, "command", fake_command)
+    failures = monitor.check_public()
+    assert "https://ok.example/" not in failures
+    assert failures["https://missing.example/"] == "Monitor misconfiguration: hostname does not resolve"
+    assert failures["https://timeout.example/"] == "HTTPS or response timeout"
+    assert failures["https://error.example/"] == "HTTP 503"
