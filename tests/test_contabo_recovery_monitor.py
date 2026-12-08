@@ -71,3 +71,62 @@ def test_weekly_schedule_allows_two_hours_for_completion():
     after = before.replace(minute=30)
     assert monitor.expected_weekly_attempt(before.timestamp()) == latest.replace(day=22).timestamp()
     assert monitor.expected_weekly_attempt(after.timestamp()) == latest.timestamp()
+
+
+def test_dump_check_handles_upload_race_and_catches_stalled_or_stale():
+    now = 1_796_693_401.4
+    yesterday = [now - 24 * 3600, 94_177_407, 94_177_407]
+    stale_confirmed = [now - 37 * 3600, 94_177_407, 94_177_407]
+    # Confirmed fresh latest passes directly.
+    assert monitor.check_dump([now - 60, 94_597_609, 94_597_609], None, now) is None
+    # Active upload (created seconds before or after check start) passes with fresh confirmed fallback.
+    assert monitor.check_dump([now + 17, 94_597_609, 0], yesterday, now) is None
+    assert monitor.check_dump([now - 300, 50_000_000, 0], yesterday, now) is None
+    # Stalled or failed upload past the 10m grace fails even if yesterday is still under 36h.
+    stalled = monitor.check_dump([now - monitor.DUMP_UPLOAD_GRACE - 1, 94_597_609, 0], yesterday, now)
+    assert stalled and "10m upload grace" in stalled
+    # Unconfirmed upload without a fresh (<36h) confirmed fallback fails.
+    assert monitor.check_dump([now - 10, 94_597_609, 0], None, now) is not None
+    assert monitor.check_dump([now - 10, 94_597_609, 0], stale_confirmed, now) is not None
+    # Confirmed dump older than 36h or zero-size/missing dump fails.
+    assert monitor.check_dump(stale_confirmed, stale_confirmed, now) is not None
+    assert monitor.check_dump([now - 700, 0, 0], yesterday, now) is not None
+    assert monitor.check_dump(None, yesterday, now) is not None
+
+
+def test_check_recovery_accepts_in_progress_cmp_upload_with_confirmed_fallback(tmp_path, monkeypatch):
+    import json
+
+    now = datetime(2026, 12, 8, 1, 30, 1, tzinfo=ZoneInfo("UTC")).timestamp()
+    drill = tmp_path / ".local/state/dr-fast-pg-raise"
+    drill.mkdir(parents=True)
+    sunday = datetime(2026, 12, 6, 4, 35, tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
+    (drill / "last.env").write_text(f"LAST_RESULT=pass\nLAST_RUN={int(sunday)}\n")
+    (drill / "last_success.env").write_text(f"LAST_SUCCESS={int(sunday)}\n")
+    weekly = tmp_path / "weekly"
+    weekly.write_text("#!/usr/bin/env python3\n")
+    monkeypatch.setattr(monitor, "HOME", tmp_path)
+    monkeypatch.setattr(monitor, "WEEKLY", weekly)
+    payload = {
+        "dumps": {
+            "CMP": [now + 17, 94_597_609, 0],
+            "AISHL": [now - 24 * 3600, 12_712_510, 12_712_510],
+            "Website": [now - 24 * 3600, 76_501_762, 76_501_762],
+            "Relay": [now - 24 * 3600, 637_242_598, 637_242_598],
+        },
+        "confirmed_dumps": {
+            "CMP": [now - 24 * 3600, 94_177_407, 94_177_407],
+            "AISHL": [now - 24 * 3600, 12_712_510, 12_712_510],
+            "Website": [now - 24 * 3600, 76_501_762, 76_501_762],
+            "Relay": [now - 24 * 3600, 637_242_598, 637_242_598],
+        },
+        "wal": {
+            "pg-shared": [now - 60, 4000],
+            "pg-relay": [now - 60, 4000],
+        },
+    }
+    monkeypatch.setattr(monitor, "ssh", lambda *args, **kwargs: json.dumps(payload).encode())
+    assert monitor.check_recovery(now) == {}
+    # Once the unconfirmed CMP upload ages past the 10m grace, recovery must alert.
+    failures = monitor.check_recovery(now + monitor.DUMP_UPLOAD_GRACE + 60)
+    assert "dump CMP" in failures

@@ -103,20 +103,33 @@ def postgres():
         '"${DUMP_DIR:-/var/backups/coolify-postgres}"',
     ]).splitlines()
     bucket, prefix, directory = conf
-    result = {"dumps": {}, "wal": {}}
+    result = {"dumps": {}, "confirmed_dumps": {}, "wal": {}}
     for label, db, stack in DATABASES:
-        files = [
-            file for file in Path(directory).glob(f"{db}-{stack}-*.dump.gz")
-            if re.fullmatch(r".+-\d{8}T\d{4}[+-]\d{4}\.dump\.gz", file.name)
-        ]
-        if not files:
+        entries = []
+        for file in Path(directory).glob(f"{db}-{stack}-*.dump.gz"):
+            if not re.fullmatch(r".+-\d{8}T\d{4}[+-]\d{4}\.dump\.gz", file.name):
+                continue
+            try:
+                stat = file.stat()
+            except FileNotFoundError:
+                continue
+            entries.append((stat.st_mtime, stat.st_size, file))
+        if not entries:
             continue
-        file = max(files, key=lambda path: path.stat().st_mtime)
-        stamp = file.name.removeprefix(f"{db}-{stack}-").removesuffix(".dump.gz")
-        date = datetime.strptime(stamp, "%Y%m%dT%H%M%z")
-        stat = file.stat()
-        key = f"{prefix}/{stack}/{db}/{date:%Y/%m/%d}/{file.name}"
-        result["dumps"][label] = [stat.st_mtime, stat.st_size, s3_size(bucket, key)]
+        entries.sort(key=lambda item: item[0], reverse=True)
+        for index, (mtime, size, file) in enumerate(entries):
+            stamp = file.name.removeprefix(f"{db}-{stack}-").removesuffix(".dump.gz")
+            date = datetime.strptime(stamp, "%Y%m%dT%H%M%z")
+            key = f"{prefix}/{stack}/{db}/{date:%Y/%m/%d}/{file.name}"
+            remote_size = s3_size(bucket, key)
+            record = [mtime, size, remote_size]
+            if index == 0:
+                result["dumps"][label] = record
+            if size and remote_size == size:
+                result["confirmed_dumps"][label] = record
+                break
+            if remote_size is None:
+                break
     uploads = {}
     for line in log_lines(Path("/var/log/coolify-wal-shipper.log")):
         match = WAL_UPLOAD.match(line)

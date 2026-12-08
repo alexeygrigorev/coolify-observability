@@ -70,3 +70,49 @@ def test_failed_alert_does_not_mark_it_notified(monkeypatch, tmp_path):
         assert not (directory / "last-alert").exists()
     else:
         raise AssertionError("expected the transport error to surface")
+
+
+def test_postgres_reports_previous_confirmed_dump_during_upload_race(tmp_path, monkeypatch):
+    import os
+
+    old_dump = tmp_path / "cmp-pg-shared-20261207T0230+0100.dump.gz"
+    new_dump = tmp_path / "cmp-pg-shared-20261208T0230+0100.dump.gz"
+    old_dump.write_bytes(b"a" * 100)
+    new_dump.write_bytes(b"b" * 120)
+    os.utime(old_dump, (1_700_000_000, 1_700_000_000))
+    os.utime(new_dump, (1_700_086_400, 1_700_086_400))
+
+    monkeypatch.setattr(weekly, "run", lambda args: f"bucket\ncoolify/postgres\n{tmp_path}\n")
+    monkeypatch.setattr(weekly, "log_lines", lambda path: iter(()))
+
+    seen_keys = []
+    sizes = {
+        "coolify/postgres/pg-shared/cmp/2026/12/08/cmp-pg-shared-20261208T0230+0100.dump.gz": 0,
+        "coolify/postgres/pg-shared/cmp/2026/12/07/cmp-pg-shared-20261207T0230+0100.dump.gz": 100,
+    }
+
+    def fake_s3_size(bucket, key):
+        seen_keys.append(key)
+        return sizes[key]
+
+    monkeypatch.setattr(weekly, "s3_size", fake_s3_size)
+    result = weekly.postgres()
+    assert result["dumps"]["CMP"] == [1_700_086_400.0, 120, 0]
+    assert result["confirmed_dumps"]["CMP"] == [1_700_000_000.0, 100, 100]
+    assert len(seen_keys) == 2
+
+    # When the newest dump is confirmed in S3, older dumps are not queried.
+    seen_keys.clear()
+    sizes["coolify/postgres/pg-shared/cmp/2026/12/08/cmp-pg-shared-20261208T0230+0100.dump.gz"] = 120
+    result = weekly.postgres()
+    assert result["dumps"]["CMP"] == [1_700_086_400.0, 120, 120]
+    assert result["confirmed_dumps"]["CMP"] == [1_700_086_400.0, 120, 120]
+    assert len(seen_keys) == 1
+
+    # On S3 API errors (None), stop early without falling back.
+    seen_keys.clear()
+    sizes["coolify/postgres/pg-shared/cmp/2026/12/08/cmp-pg-shared-20261208T0230+0100.dump.gz"] = None
+    result = weekly.postgres()
+    assert result["dumps"]["CMP"] == [1_700_086_400.0, 120, None]
+    assert "CMP" not in result["confirmed_dumps"]
+    assert len(seen_keys) == 1

@@ -42,6 +42,8 @@ PUBLIC = (
 )
 STALE = {"public": 15 * 60, "recovery": 40 * 60, "archive": 27 * 3600,
          "smtp": 3 * 3600, "pitr": 8 * 86400}
+DUMP_MAX_AGE = 36 * 3600
+DUMP_UPLOAD_GRACE = 10 * 60
 REPEAT = 6 * 3600
 
 
@@ -146,6 +148,24 @@ def expected_weekly_attempt(now):
     return sunday.timestamp()
 
 
+def check_dump(latest, confirmed, now):
+    if not latest:
+        return "Latest local dump must be under 36h old with the same nonzero size in S3"
+    mtime, size, remote_size = latest
+    if size and size == remote_size:
+        if mtime < now - DUMP_MAX_AGE:
+            return "Latest local dump must be under 36h old with the same nonzero size in S3"
+        return None
+    if now - mtime > DUMP_UPLOAD_GRACE:
+        return "Latest local dump is unconfirmed in S3 past the 10m upload grace window"
+    if not confirmed:
+        return "Latest local dump must be under 36h old with the same nonzero size in S3"
+    conf_mtime, conf_size, conf_remote = confirmed
+    if conf_mtime < now - DUMP_MAX_AGE or not conf_size or conf_size != conf_remote:
+        return "Latest local dump is unconfirmed in S3 and last confirmed dump is stale or invalid"
+    return None
+
+
 def check_recovery(now):
     failures = {}
     try:
@@ -154,8 +174,10 @@ def check_recovery(now):
         ))
         for db in DATABASES:
             entry = data.get("dumps", {}).get(db)
-            if not entry or entry[0] < now - 36 * 3600 or not entry[1] or entry[1] != entry[2]:
-                failures[f"dump {db}"] = "Latest local dump must be under 36h old with the same nonzero size in S3"
+            confirmed = data.get("confirmed_dumps", {}).get(db)
+            issue = check_dump(entry, confirmed, now)
+            if issue:
+                failures[f"dump {db}"] = issue
         for stack in STACKS:
             entry = data.get("wal", {}).get(stack)
             if not entry or entry[0] < now - 20 * 60 or not entry[1]:
