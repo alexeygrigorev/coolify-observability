@@ -360,27 +360,51 @@ groups:
       description: "Traefik reports no healthy backend for this service. Check the app, proxy, and recent deploy; this alert routes through the real-incident email receiver."
   # t4278u/t4279u (2026-12-07): closes F4_all_backends_down blind spot where
   # Traefik drops unhealthy Docker backends and emits no server_up=0 series.
-  # Fires within 2m (30s interval + 1m for + 30s group_wait) when either:
   #   1. A production website service (nax9*/d18v*) had traffic in the last 15m
   #      and cAdvisor reports zero healthy website containers (container_health_state==1), OR
   #   2. Production website routers/services sustain >0.5 5xx/s over 1m at Traefik.
   # Grouping by (host, drill) keeps synthetic drill=true series isolated to dev-only.
+  # a3464663 (2026-12-12 false page, 20:09-20:18Z): the zero-healthy leg fired
+  # while container_health_state was absent/stale because obs-cadvisor was
+  # restarting (scrape_duration 6-23s, up{job="cadvisor"} flapping 0) and the
+  # obs stack had just been redeployed. Traefik kept serving the whole time
+  # (traefik_service_server_up == 1). Two guards stop that class of false page
+  # without blinding the real-outage path:
+  #   * veto while Traefik reports ANY healthy website backend on the host
+  #     (prefer traefik_service_server_up as the serving signal);
+  #   * require a live cadvisor scrape (max by (host) (up{job="cadvisor"}) == 1).
+  # for: is 3m so a sub-minute scrape gap alone never pages. The 5xx leg is
+  # Traefik-native and needs no cadvisor guard. Synthetic drills must push an
+  # up{job="cadvisor",host="drill-host"} == 1 series alongside traffic, see
+  # tests/test_user_flow_and_backend_alerts.py (Docker replay of 2026-12-12).
   - alert: F4_no_healthy_backend
     expr: |
       (
         (
-          sum by (host, drill) (increase(traefik_router_requests_total{service=~".*nax9.*|.*d18v.*"}[15m])) > 0
+          (
+            (
+              sum by (host, drill) (increase(traefik_router_requests_total{service=~".*nax9.*|.*d18v.*"}[15m])) > 0
+            )
+            unless on (host, drill)
+            (
+              count by (host, drill) (container_health_state{name=~"nax9.*|d18v.*"} == 1) > 0
+            )
+          )
+          unless on (host)
+          (
+            max by (host) (traefik_service_server_up{service=~".*nax9.*|.*d18v.*"}) == 1
+          )
         )
-        unless on (host, drill)
+        and on (host)
         (
-          count by (host, drill) (container_health_state{name=~"nax9.*|d18v.*"} == 1) > 0
+          max by (host) (up{job="cadvisor"}) == 1
         )
       )
       or
       (
         sum by (host, drill) (rate(traefik_router_requests_total{service=~".*nax9.*|.*d18v.*",code=~"5.."}[1m])) > 0.5
       )
-    for: 1m
+    for: 3m
     labels:
       severity: critical
       class: F4

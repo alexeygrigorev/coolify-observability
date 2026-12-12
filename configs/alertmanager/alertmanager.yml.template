@@ -100,4 +100,17 @@ receivers:
       {{ range .Alerts }}{{ .Status }} {{ .Labels.alertname }} ({{ .Labels.class }}){{ if .Labels.host }} host={{ .Labels.host }}{{ end }}{{ if .Labels.mountpoint }} mount={{ .Labels.mountpoint }}{{ end }}{{ if .Labels.instance }} instance={{ .Labels.instance }}{{ end }}: {{ .Annotations.summary }} — {{ .Annotations.description }}
       {{ end }}
 
-inhibit_rules: []
+# a3464663 (2026-12-12): restart-time silence for the zero-healthy-backend
+# page. The PromQL guard in rules-vm.yml (up{job="cadvisor"}==1 + Traefik
+# veto + for 3m) is the primary fix; this inhibit is defense in depth so an
+# obs-stack restart/redeploy never pages F4 while the container-metadata
+# pipeline is down. Source A5_cadvisor_down fires after 2m of up==0 on the
+# same host; only the zero-healthy legs are inhibited, never the Traefik 5xx
+# legs (a real 5xx spike during a cadvisor outage must still page).
+# F4_prod_service_no_healthy_backend is the unmerged t4280u GAP-04 sibling of
+# F4_no_healthy_backend (same flaw, same fix on merge); including it here is
+# inert until that rule exists.
+inhibit_rules:
+- source_matchers: [alertname="A5_cadvisor_down"]
+  target_matchers: [alertname=~"F4_no_healthy_backend|F4_prod_service_no_healthy_backend"]
+  equal: ['host']

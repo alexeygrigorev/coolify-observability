@@ -82,7 +82,7 @@ def test_vm_f4_no_healthy_backend_and_blind_spot_comment():
     assert existing["expr"] == "max by (host, service) (traefik_service_server_up) == 0"
 
     rule = _rule_by_name(group, "F4_no_healthy_backend")
-    assert rule["for"] == "1m"
+    assert rule["for"] == "3m"
     assert rule["labels"] == {"severity": "critical", "class": "F4"}
     expr = rule["expr"]
     assert "traefik_router_requests_total" in expr
@@ -90,6 +90,11 @@ def test_vm_f4_no_healthy_backend_and_blind_spot_comment():
     assert "nax9" in expr and "d18v" in expr
     assert "drill" in expr
     assert "> 0.5" in expr
+    # a3464663 (2026-12-12): the zero-healthy leg must not fire on an
+    # absent/stale health signal. Requires a live cadvisor scrape, vetoes
+    # while Traefik reports any healthy website backend, and holds 3m.
+    assert 'up{job="cadvisor"}' in expr
+    assert "traefik_service_server_up" in expr
 
 
 @pytest.mark.no_drill_stack
@@ -101,6 +106,24 @@ def test_uf_and_f4_routing_dev_only():
         assert tos == ["dev@dtcdev.click"], f"{name} must send only to dev@dtcdev.click"
     drill_route = next(r for r in config["route"]["routes"] if 'drill="true"' in r["matchers"])
     assert drill_route["receiver"] == "dev-only"
+
+
+@pytest.mark.no_drill_stack
+def test_f4_zero_healthy_inhibited_while_cadvisor_down():
+    # a3464663: obs-stack restarts must silence the zero-healthy page while
+    # the container-metadata pipeline is down. The 5xx legs stay uninhibited.
+    config = yaml.safe_load(ALERTMANAGER.read_text())
+    rules = config.get("inhibit_rules") or []
+    assert rules, "expected an A5_cadvisor_down -> F4 inhibit rule"
+    match = next(
+        r
+        for r in rules
+        if r.get("source_matchers") == ['alertname="A5_cadvisor_down"']
+    )
+    target = " ".join(match["target_matchers"])
+    assert "F4_no_healthy_backend" in target
+    assert match["equal"] == ["host"]
+    assert "5xx" not in target and "catchall" not in target.lower()
 
 
 def test_docker_drill_vl_user_flow_and_site_5xx(drill_stack):
@@ -208,6 +231,13 @@ def test_docker_drill_vm_f4_no_healthy_backend(drill_stack):
         return json.loads(raw)["data"]["result"]
 
     now_ms = int(time.time() * 1000)
+    # a3464663: the zero-healthy leg requires a live cadvisor scrape, so the
+    # drill must provide up{job="cadvisor"} for the synthetic host.
+    _push_vm(
+        f'up{{job="cadvisor",host="drill-host"}} 1 {now_ms - 120000}\n'
+        f'up{{job="cadvisor",host="drill-host"}} 1 {now_ms - 45000}\n'
+        f'up{{job="cadvisor",host="drill-host"}} 1 {now_ms}\n'
+    )
     # Push increasing drill traffic with zero healthy drill containers -> must fire.
     # Include timestamps outside VM's default 30s search.latencyOffset so increase()
     # sees >=2 samples immediately.
@@ -229,3 +259,89 @@ def test_docker_drill_vm_f4_no_healthy_backend(drill_stack):
         f'container_health_state{{host="drill-host",name="nax9-drill",drill="true"}} 1 {now_ms}\n'
     )
     eventually(lambda: [r for r in _query_vm() if r["metric"].get("drill") == "true"] == [], timeout=20)
+
+
+def test_docker_replay_f4_obs_restart_20261212(drill_stack):
+    """Replay of the 2026-12-12 20:09-20:18Z false page (a3464663).
+
+    Incident shape: recent website traffic, container_health_state
+    absent/stale (obs-cadvisor restarting, up flapping 0), Traefik still
+    serving (traefik_service_server_up == 1). The zero-healthy leg must NOT
+    fire. Flip to a real outage (cadvisor up, Traefik pool gone, still zero
+    healthy) and it must fire.
+    """
+    from conftest import eventually, execute
+
+    expr = _rule_by_name(_vm_groups()["obs-f4-infra-health"], "F4_no_healthy_backend")["expr"]
+
+    def _push_vm(lines_text):
+        execute(
+            "drill-alerter",
+            "import urllib.request; "
+            f"req = urllib.request.Request('http://victoria-metrics:8428/api/v1/import/prometheus', "
+            f"data={lines_text!r}.encode()); "
+            "urllib.request.urlopen(req, timeout=5).read()",
+        )
+
+    def _query_vm():
+        raw = execute(
+            "drill-alerter",
+            "import urllib.request, urllib.parse; "
+            f"data = urllib.parse.urlencode({{'query': {expr!r}}}).encode(); "
+            "print(urllib.request.urlopen('http://victoria-metrics:8428/api/v1/query', data=data, timeout=5).read().decode())",
+        )
+        return json.loads(raw)["data"]["result"]
+
+    def _query_raw(query):
+        raw = execute(
+            "drill-alerter",
+            "import urllib.request, urllib.parse; "
+            f"data = urllib.parse.urlencode({{'query': {query!r}}}).encode(); "
+            "print(urllib.request.urlopen('http://victoria-metrics:8428/api/v1/query', data=data, timeout=5).read().decode())",
+        )
+        return json.loads(raw)["data"]["result"]
+
+    def _firing_rows():
+        return [r for r in _query_vm() if r["metric"].get("host") == "replay-host"]
+
+    now_ms = int(time.time() * 1000)
+    # Phase 1 (20:09-20:18Z shape): traffic present, health absent, cadvisor
+    # down, Traefik still serving -> must stay silent.
+    _push_vm(
+        f'traefik_router_requests_total{{host="replay-host",router="origin-website-replay@file",'
+        f'service="http-0-nax9-replay@docker",code="200"}} 100 {now_ms - 600000}\n'
+        f'traefik_router_requests_total{{host="replay-host",router="origin-website-replay@file",'
+        f'service="http-0-nax9-replay@docker",code="200"}} 200 {now_ms - 300000}\n'
+        f'traefik_router_requests_total{{host="replay-host",router="origin-website-replay@file",'
+        f'service="http-0-nax9-replay@docker",code="200"}} 300 {now_ms}\n'
+        f'up{{job="cadvisor",host="replay-host"}} 0 {now_ms - 300000}\n'
+        f'up{{job="cadvisor",host="replay-host"}} 0 {now_ms}\n'
+        f'traefik_service_server_up{{host="replay-host",service="http-0-nax9-replay@docker"}} 1 {now_ms - 300000}\n'
+        f'traefik_service_server_up{{host="replay-host",service="http-0-nax9-replay@docker"}} 1 {now_ms}\n'
+    )
+    # No healthy-container series pushed at all (absent, as during the restart).
+    # First prove the preconditions are visible so the silence below is real,
+    # not a vacuous pass on un-ingested samples.
+    traffic_query = (
+        'sum by (host) '
+        '(increase(traefik_router_requests_total{host="replay-host"}[15m])) > 0'
+    )
+    eventually(lambda: _query_raw(traffic_query) or None, timeout=20)
+    time.sleep(2)
+    assert _firing_rows() == [], f"false page on obs-restart shape: {_firing_rows()}"
+
+    # Phase 2 (real outage): cadvisor recovers and still reports zero healthy,
+    # Traefik pool gone (veto series at 0) -> must fire.
+    now_ms = int(time.time() * 1000)
+    _push_vm(
+        f'up{{job="cadvisor",host="replay-host"}} 1 {now_ms - 45000}\n'
+        f'up{{job="cadvisor",host="replay-host"}} 1 {now_ms}\n'
+        f'traefik_service_server_up{{host="replay-host",service="http-0-nax9-replay@docker"}} 0 {now_ms - 45000}\n'
+        f'traefik_service_server_up{{host="replay-host",service="http-0-nax9-replay@docker"}} 0 {now_ms}\n'
+        f'traefik_router_requests_total{{host="replay-host",router="origin-website-replay@file",'
+        f'service="http-0-nax9-replay@docker",code="200"}} 400 {now_ms - 45000}\n'
+        f'traefik_router_requests_total{{host="replay-host",router="origin-website-replay@file",'
+        f'service="http-0-nax9-replay@docker",code="200"}} 450 {now_ms}\n'
+    )
+    firing = eventually(_firing_rows, timeout=20)
+    assert firing[0]["metric"]["host"] == "replay-host"
