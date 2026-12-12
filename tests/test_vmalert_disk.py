@@ -21,7 +21,7 @@ REQUIRED_DISK_ALERTS = {
     "A2_disk_fill_6h": ("critical", {"predict_linear", "21600", "0.15"}),
 }
 FSTYPE_GUARD = 'fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"'
-EXPECTED_ABSENT_HOSTS = {"contabo-a", "contabo-b", "hetzner"}
+EXPECTED_ABSENT_HOSTS = {"contabo-a", "contabo-b", "hetzner", "agent-hub-vm"}
 # t1885u/3bf25bda (deployed 2026-10-29, reconciled into source 2026-10-30):
 # A2_disk_crit 8%/10% hysteresis for 10m, duplicate A2_disk_pressure deleted,
 # and A2_disk_fill_6h 30m added alongside A2_disk_fill_predict's 24h horizon.
