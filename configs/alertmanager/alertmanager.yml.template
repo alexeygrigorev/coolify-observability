@@ -30,19 +30,13 @@ route:
     receiver: 'dev-only'
   - matchers: [ 'alertname=~".*canary.*"' ]
     receiver: 'dev-only'
-  # t2813u/t2814u: one incident = one mail. A1 probes relay/courses/website,
-  # which coolify-healthcheck (contabo-b) and the off-Contabo dead-man already
-  # page as ONE grouped service incident with 5-min-green RECOVERED and flap
-  # hold (machine-management monitors/incident-gate.sh). A1 stays evaluated and
-  # visible in vmalert/Alertmanager/vmui but sends no mail of its own, so the
-  # same outage can no longer page twice (and flap four times) from OBS too.
-  # Drill/canary routes above keep precedence.
-  - matchers: [ 'alertname="A1_https_down"' ]
-    receiver: 'obs-log'
   # a3464663: cadvisor-degraded is an inhibit source only, never mail.
   - matchers: [ 'alertname="A5_cadvisor_signal_degraded"' ]
     receiver: 'obs-log'
   # Both A10 rules use the slowness subject. Drills keep precedence.
+  # t4280u Chunk 2: A1_https_down pages prod-real again (2m backup to the
+  # off-Contabo dead-man now that all targets are verified green); the old
+  # t2813u/t2814u mail-less obs-log route is removed.
   - matchers: [ 'class="A10"' ]
     receiver: 'slowness-dev'
   # t1885u/3bf25bda (2026-10-29, deployed): remaining warning-severity alerts
@@ -52,39 +46,44 @@ route:
     receiver: 'dev-only'
 
 receivers:
+# t2813u/t2814u + a3464663: mail-less receiver for signals that must never
+# notify on their own (A1 is paged once by the healthcheck/dead-man;
+# A5_cadvisor_signal_degraded is an inhibit source only).
+- name: 'obs-log'
+
+# t4280u Chunk 2: user-facing critical alerts (label user_facing="true": UF
+# user flows, F4 backend outages, A1 HTTPS) carry [USER-FACING]/[OUTAGE] so
+# dapier dev-mailbox wakes Developer; everything else stays [OBS] routine.
 - name: 'prod-real'
   email_configs:
   - to: 'dev@dtcdev.click'
     send_resolved: true
     headers:
-      Subject: '[OBS {{ .Status | toUpper }}] {{ .GroupLabels.alertname }} ({{ .GroupLabels.class }}){{ if .GroupLabels.host }} {{ .GroupLabels.host }}{{ end }}'
+      Subject: '[{{ if eq .CommonLabels.user_facing "true" }}{{ if eq .CommonLabels.class "UF" }}USER-FACING{{ else }}OUTAGE{{ end }}{{ else }}OBS{{ end }} {{ .Status | toUpper }}] {{ .GroupLabels.alertname }} ({{ .GroupLabels.class }}){{ if .GroupLabels.host }} {{ .GroupLabels.host }}{{ end }}'
     html: |
       {{ range .Alerts }}
-      <b>{{ .Status }}</b> {{ .Labels.alertname }} ({{ .Labels.class }}){{ if .Labels.host }} host={{ .Labels.host }}{{ end }}{{ if .Labels.mountpoint }} mount={{ .Labels.mountpoint }}{{ end }}{{ if .Labels.instance }} instance={{ .Labels.instance }}{{ end }}<br>
+      <b>{{ .Status }}</b> {{ .Labels.alertname }} ({{ .Labels.class }}){{ if .Labels.host }} host={{ .Labels.host }}{{ end }}{{ if .Labels.device }} device={{ .Labels.device }}{{ end }}{{ if .Labels.mountpoint }} mount={{ .Labels.mountpoint }}{{ end }}{{ if .Labels.instance }} instance={{ .Labels.instance }}{{ end }}{{ if .Labels.app }} app={{ .Labels.app }}{{ end }}{{ if .Labels.flow }} flow={{ .Labels.flow }}{{ end }}{{ if .Labels.service }} service={{ .Labels.service }}{{ end }}<br>
       {{ .Annotations.summary }}<br>
       {{ .Annotations.description }}<br>
       {{ end }}
     text: |
-      {{ range .Alerts }}{{ .Status }} {{ .Labels.alertname }} ({{ .Labels.class }}){{ if .Labels.host }} host={{ .Labels.host }}{{ end }}{{ if .Labels.mountpoint }} mount={{ .Labels.mountpoint }}{{ end }}{{ if .Labels.instance }} instance={{ .Labels.instance }}{{ end }}: {{ .Annotations.summary }} — {{ .Annotations.description }}
+      {{ range .Alerts }}{{ .Status }} {{ .Labels.alertname }} ({{ .Labels.class }}){{ if .Labels.host }} host={{ .Labels.host }}{{ end }}{{ if .Labels.device }} device={{ .Labels.device }}{{ end }}{{ if .Labels.mountpoint }} mount={{ .Labels.mountpoint }}{{ end }}{{ if .Labels.instance }} instance={{ .Labels.instance }}{{ end }}{{ if .Labels.app }} app={{ .Labels.app }}{{ end }}{{ if .Labels.flow }} flow={{ .Labels.flow }}{{ end }}{{ if .Labels.service }} service={{ .Labels.service }}{{ end }}: {{ .Annotations.summary }} — {{ .Annotations.description }}
       {{ end }}
-
-# t2813u/t2814u: no notification integration on purpose (see A1 route above).
-- name: 'obs-log'
 
 - name: 'dev-only'
   email_configs:
   - to: 'dev@dtcdev.click'
     send_resolved: true
     headers:
-      Subject: '[OBS {{ .Status | toUpper }}] {{ .GroupLabels.alertname }} ({{ .GroupLabels.class }}){{ if .GroupLabels.host }} {{ .GroupLabels.host }}{{ end }}'
+      Subject: '[{{ if eq .CommonLabels.drill "true" }}OBS DRILL{{ else }}OBS{{ end }} {{ .Status | toUpper }}] {{ .GroupLabels.alertname }} ({{ .GroupLabels.class }}){{ if .GroupLabels.host }} {{ .GroupLabels.host }}{{ end }}'
     html: |
       {{ range .Alerts }}
-      <b>{{ .Status }}</b> {{ .Labels.alertname }} ({{ .Labels.class }}){{ if .Labels.host }} host={{ .Labels.host }}{{ end }}{{ if .Labels.mountpoint }} mount={{ .Labels.mountpoint }}{{ end }}{{ if .Labels.instance }} instance={{ .Labels.instance }}{{ end }}<br>
+      <b>{{ .Status }}</b> {{ .Labels.alertname }} ({{ .Labels.class }}){{ if .Labels.host }} host={{ .Labels.host }}{{ end }}{{ if .Labels.device }} device={{ .Labels.device }}{{ end }}{{ if .Labels.mountpoint }} mount={{ .Labels.mountpoint }}{{ end }}{{ if .Labels.instance }} instance={{ .Labels.instance }}{{ end }}{{ if .Labels.app }} app={{ .Labels.app }}{{ end }}{{ if .Labels.flow }} flow={{ .Labels.flow }}{{ end }}{{ if .Labels.service }} service={{ .Labels.service }}{{ end }}<br>
       {{ .Annotations.summary }}<br>
       {{ .Annotations.description }}<br>
       {{ end }}
     text: |
-      {{ range .Alerts }}{{ .Status }} {{ .Labels.alertname }} ({{ .Labels.class }}){{ if .Labels.host }} host={{ .Labels.host }}{{ end }}{{ if .Labels.mountpoint }} mount={{ .Labels.mountpoint }}{{ end }}{{ if .Labels.instance }} instance={{ .Labels.instance }}{{ end }}: {{ .Annotations.summary }} — {{ .Annotations.description }}
+      {{ range .Alerts }}{{ .Status }} {{ .Labels.alertname }} ({{ .Labels.class }}){{ if .Labels.host }} host={{ .Labels.host }}{{ end }}{{ if .Labels.device }} device={{ .Labels.device }}{{ end }}{{ if .Labels.mountpoint }} mount={{ .Labels.mountpoint }}{{ end }}{{ if .Labels.instance }} instance={{ .Labels.instance }}{{ end }}{{ if .Labels.app }} app={{ .Labels.app }}{{ end }}{{ if .Labels.flow }} flow={{ .Labels.flow }}{{ end }}{{ if .Labels.service }} service={{ .Labels.service }}{{ end }}: {{ .Annotations.summary }} — {{ .Annotations.description }}
       {{ end }}
 
 - name: 'slowness-dev'
@@ -103,24 +102,30 @@ receivers:
       {{ range .Alerts }}{{ .Status }} {{ .Labels.alertname }} ({{ .Labels.class }}){{ if .Labels.host }} host={{ .Labels.host }}{{ end }}{{ if .Labels.mountpoint }} mount={{ .Labels.mountpoint }}{{ end }}{{ if .Labels.instance }} instance={{ .Labels.instance }}{{ end }}: {{ .Annotations.summary }} — {{ .Annotations.description }}
       {{ end }}
 
+inhibit_rules:
 # a3464663 (2026-12-12): restart-time silence for the zero-healthy-backend
 # page. The PromQL guard in rules-vm.yml (up{job="cadvisor"}==1 + Traefik
 # veto + for 3m) is the primary fix; this inhibit is defense in depth so an
 # obs-stack restart/redeploy never pages F4 while the container-metadata
-# pipeline is down. Source A5_cadvisor_down fires after 2m of up==0 on the
+# pipeline is down. Source A5_cadvisor_down fires after 5m of up==0 on the
 # same host; only the zero-healthy legs are inhibited, never the Traefik 5xx
 # legs (a real 5xx spike during a cadvisor outage must still page).
-# F4_prod_service_no_healthy_backend is the unmerged t4280u GAP-04 sibling of
-# F4_no_healthy_backend (same flaw, same fix on merge); including it here is
-# inert until that rule exists.
-inhibit_rules:
 - source_matchers: [alertname="A5_cadvisor_down"]
   target_matchers: [alertname=~"F4_no_healthy_backend|F4_prod_service_no_healthy_backend"]
   equal: ['host']
-# a3464663: A5_cadvisor_down needs 2m of up==0, but on 2026-12-12 up stayed 1
+# a3464663: A5_cadvisor_down needs 5m of up==0, but on 2026-12-12 up stayed 1
 # while scrapes took 6-25s and health series vanished. The degraded signal
 # (restart <10m, slow or failed scrape, keep_firing_for 10m) silences the
 # zero-healthy legs during every obs-cadvisor restart/redeploy.
 - source_matchers: [alertname="A5_cadvisor_signal_degraded"]
   target_matchers: [alertname=~"F4_no_healthy_backend|F4_prod_service_no_healthy_backend"]
   equal: ['host']
+# t4280u Chunk 2 (GAP-13/N4): a critical alert inhibits the warning leg on the
+# same resource — one incident, one mail. Disk warn+crit share (host, device)
+# after the (host, device) aggregation; service warnings share (host, service).
+- source_matchers: [ 'severity="critical"' ]
+  target_matchers: [ 'severity="warning"' ]
+  equal: ['host', 'device']
+- source_matchers: [ 'severity="critical"' ]
+  target_matchers: [ 'severity="warning"' ]
+  equal: ['host', 'service']

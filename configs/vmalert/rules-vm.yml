@@ -15,14 +15,17 @@ groups:
   interval: 30s
   rules:
   - alert: A1_https_down
-    expr: probe_success{job="blackbox-https"} == 0
-    for: 1m
+    expr: probe_success{job=~"blackbox-https(-auth)?"} == 0
+    for: 2m
     # t2813u/t2814u: stay firing until 5 min green so a flapping probe is one
     # incident, never FIRING/RESOLVED/FIRING/RESOLVED.
+    # t4280u Chunk 2: independent 2m backup to contabo-deadman — if Hetzner's
+    # off-Contabo prober ever stalls, blackbox-https still pages prod-real.
     keep_firing_for: 5m
     labels:
       severity: critical
       class: A1
+      user_facing: "true"
     annotations:
       summary: "A1 production HTTPS target unavailable"
       description: "The HTTPS probe for {{ $labels.instance }} has failed continuously for 1m. Check the affected service, edge proxy, and recent deploys; restore HTTPS availability."
@@ -60,63 +63,74 @@ groups:
   # host/mountpoint labels propagate from the scraped series (prometheus.yml
   # sets host per target); drill=true + *_canary route dev@ only (t1493u AC3),
   # everything real routes to prod-real (alexey@ + dev@). Never mute real alerts.
+  # t4280u Chunk 2 (GAP-13/N4): aggregate by (host, device) so bind mounts
+  # of the same filesystem (e.g. Hetzner /, /data, /tmp on /dev/nvme1n1)
+  # emit ONE series instead of 3-4 duplicate alerts. Annotations name the
+  # device; Alertmanager inhibit_rules suppress the warning leg whenever
+  # the critical leg fires on the same (host, device).
   - alert: A2_disk_warn
-    expr: node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} < 0.15
+    expr: min by (host, device) (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"}) < 0.15
     for: 10m
     labels:
       severity: warning
       class: A2
     annotations:
-      summary: "A2 disk space warn on {{ $labels.host }} mount {{ $labels.mountpoint }} (<15% free)"
-      description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.host }} stayed below 15% free for 10m (real mounts only)."
+      summary: "A2 disk space warn on {{ $labels.host }} device {{ $labels.device }} (<15% free)"
+      description: "Filesystem device {{ $labels.device }} on {{ $labels.host }} stayed below 15% free for 10m (one series per device; real mounts only)."
   - alert: A2_disk_crit
     expr: |
-      (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} < 0.08)
+      (
+        min by (host, device) (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"}) < 0.08
+      )
       or
-      (ALERTS{alertname="A2_disk_crit", alertstate="firing"} == 1 and node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} < 0.10)
+      (
+        max by (host, device) (ALERTS{alertname="A2_disk_crit", alertstate="firing"}) == 1
+        and on (host, device)
+        min by (host, device) (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"}) < 0.10
+      )
     for: 10m
     labels:
       severity: critical
       class: A2
     annotations:
-      summary: "A2 disk space crit on {{ $labels.host }} mount {{ $labels.mountpoint }} (<8% free; 10% recovery hysteresis)"
-      description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.host }} stayed below 8% free for 10m and recovers at >=10% free (real mounts only). Immediate action; routes to prod receiver."
+      summary: "A2 disk space crit on {{ $labels.host }} device {{ $labels.device }} (<8% free; 10% recovery hysteresis)"
+      description: "Filesystem device {{ $labels.device }} on {{ $labels.host }} stayed below 8% free for 10m and recovers at >=10% free (one series per device; real mounts only). Immediate action; routes to prod receiver."
   - alert: A2_disk_fill_6h
-    expr: predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"}[6h], 21600) < 0 and node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} < 0.15
+    expr: min by (host, device) (predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"}[6h], 21600) < 0 and node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} < 0.15) > 0
     for: 30m
     labels:
       severity: critical
       class: A2
     annotations:
-      summary: "A2 disk on {{ $labels.host }} mount {{ $labels.mountpoint }} predicted full within 6h (<15% free)"
-      description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.host }} has <15% free and its 6h trend predicts no available space within 6h for 30m. Immediate action; routes to prod receiver."
+      summary: "A2 disk on {{ $labels.host }} device {{ $labels.device }} predicted full within 6h (<15% free)"
+      description: "Filesystem device {{ $labels.device }} on {{ $labels.host }} has <15% free and its 6h trend predicts no available space within 6h for 30m (one series per device). Immediate action; routes to prod receiver."
   - alert: A2_disk_fill_predict
-    expr: predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"}[6h], 86400) < 0 and node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} < 0.4
+    expr: min by (host, device) (predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"}[6h], 86400) < 0 and node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} < 0.4) > 0
     for: 30m
     labels:
       severity: warning
       class: A2
     annotations:
-      summary: "A2 disk on {{ $labels.host }} mount {{ $labels.mountpoint }} predicted full within 24h"
-      description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.host }} has <40% free and its 6h trend predicts no available space within 24h for 30m to avoid flapping on bursty writes."
+      summary: "A2 disk on {{ $labels.host }} device {{ $labels.device }} predicted full within 24h"
+      description: "Filesystem device {{ $labels.device }} on {{ $labels.host }} has <40% free and its 6h trend predicts no available space within 24h for 30m to avoid flapping on bursty writes (one series per device)."
   - alert: A2_disk_inodes_warn
-    expr: node_filesystem_files_free{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_files{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} < 0.1
+    expr: min by (host, device) (node_filesystem_files_free{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_files{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"}) < 0.1
     for: 10m
     labels:
       severity: warning
       class: A2
     annotations:
-      summary: "A2 disk inodes warn on {{ $labels.host }} mount {{ $labels.mountpoint }} (<10% free)"
-      description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.host }} stayed below 10% free inodes for 10m (real mounts only). This can cause no-space errors despite free bytes."
+      summary: "A2 disk inodes warn on {{ $labels.host }} device {{ $labels.device }} (<10% free)"
+      description: "Filesystem device {{ $labels.device }} on {{ $labels.host }} stayed below 10% free inodes for 10m (one series per device; real mounts only). This can cause no-space errors despite free bytes."
   - alert: A2_disk_inodes_crit
-    expr: node_filesystem_files_free{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_files{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} < 0.05
+    expr: min by (host, device) (node_filesystem_files_free{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_files{fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"}) < 0.05
     for: 10m
     labels:
       severity: critical
       class: A2
     annotations:
-      summary: "A2 disk inodes crit on {{ $labels.host }} mount {{ $labels.mountpoint }} (<5% free)"
-      description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.host }} stayed below 5% free inodes for 10m (real mounts only). Immediate action; routes to prod receiver."
+      summary: "A2 disk inodes crit on {{ $labels.host }} device {{ $labels.device }} (<5% free)"
+      description: "Filesystem device {{ $labels.device }} on {{ $labels.host }} stayed below 5% free inodes for 10m (one series per device; real mounts only). Immediate action; routes to prod receiver."
   # t1493u AC1: per-host NodeExporterAbsent (absent or up==0) for every expected
   # node host, so a dead agent or removed target pages even when no up series exists.
   - alert: A2_node_exporter_absent
@@ -228,7 +242,11 @@ groups:
       description: "Drill: push obs_drill_container_healthy 0 to fire, 1 to clear. obs-a5-canary container runs as existence proof; health signal is synthetic."
   - alert: A5_cadvisor_down
     expr: up{job="cadvisor"} == 0
-    for: 2m
+    for: 5m
+    # t4280u Chunk 2 (GAP-05/N2): monitoring-gap ops-only alert — one mail per
+    # episode (5m to open, 5m green to hold) instead of 85x/day flapping while
+    # contabo-b scrape timeouts are fixed (scrape_timeout 25s + trimmed flags).
+    keep_firing_for: 5m
     labels:
       severity: warning
       class: A5
@@ -382,6 +400,7 @@ groups:
     labels:
       severity: critical
       class: F4
+      user_facing: "true"
     annotations:
       summary: "F4 all Traefik backends down for {{ $labels.service }} on {{ $labels.host }}"
       description: "Traefik reports no healthy backend for this service. Check the app, proxy, and recent deploy; this alert routes through the real-incident email receiver."
@@ -443,30 +462,150 @@ groups:
         sum by (host, drill) (rate(traefik_router_requests_total{service=~".*nax9.*|.*d18v.*",code=~"5.."}[1m])) > 0.5
       )
     for: 3m
+    # t4280u Chunk 2: user-facing page ([OUTAGE] via prod-real).
+    keep_firing_for: 5m
     labels:
       severity: critical
       class: F4
+      user_facing: "true"
     annotations:
       summary: "F4 production website has zero healthy backends or sustained 5xx on {{ $labels.host }}"
       description: "Production website service (nax9/d18v) on {{ $labels.host }} either has zero healthy Docker containers (cAdvisor container_health_state==1 absent despite recent traffic) or is sustaining >0.5 5xx/s at Traefik for 1m."
-  - alert: F4_5xx_rate_high
-    expr: sum by (host, router) (rate(traefik_router_requests_total{code=~"502|503|504"}[1m])) > 1
-    for: 1m
+  # t4280u Chunk 2 (GAP-04): generalized zero-healthy-backend detection for
+  # ALL 5 Contabo prod web apps. One leg per app: the service had Traefik
+  # traffic in the last 30m but cAdvisor reports zero healthy containers.
+  # Hash prefixes are Coolify resource UUIDs (stable across redeploys; only
+  # the -TIMESTAMP suffix rotates, and cAdvisor relabels already strip it):
+  #   website nax9srpks6z7w1jgpebiuwuo / d18vjytnnuq6xyzi71ulnnhk (contabo-a)
+  #   course-platform 9gqubsq4lxubaxm27v1mtq9u (contabo-a)
+  #   aisl w3mxfr6wzjnpg3hqaw3y0obq (contabo-b)
+  #   relay oascx5kjeimc0ivpttag9z3q (contabo-b)
+  #   slack-mod-app hrnxnzjrogoulxzotrymwjx4 (contabo-a)
+  # The health leg (not traefik_service_server_up) is deliberate: single-
+  # backend services expose NO server_up series at all (verified live on
+  # https-0-hrnx), so a pure server_up rule would false-positive on healthy
+  # single-container apps. New Coolify resources need their hash added here;
+  # anything else still falls through to F4_catchall_503_burst below.
+  # a3464663/this-intake guards (2026-12-12 false page while obs-cadvisor
+  # restarted): each leg additionally requires a live cadvisor scrape on the
+  # host and is vetoed while Traefik reports ANY healthy backend for the
+  # app's services; for: is 3m so a sub-minute scrape gap never pages.
+  # The veto matches on drill too, so prod drills must use synthetic drill
+  # services (no real server_up) plus up{job="cadvisor",host="drill-host"}==1.
+  - alert: F4_prod_service_no_healthy_backend
+    expr: |
+      (
+        (
+          (label_replace(sum by (host, service, drill) (increase(traefik_router_requests_total{service=~".*(nax9srpks6z7w1jgpebiuwuo|d18vjytnnuq6xyzi71ulnnhk).*"}[30m])), "app", "website", "service", ".*") > 0)
+          unless on (host, app, drill)
+          (label_replace(count by (host, name, drill) (container_health_state{name=~"(nax9srpks6z7w1jgpebiuwuo|d18vjytnnuq6xyzi71ulnnhk).*"} == 1), "app", "website", "name", ".*") > 0)
+        )
+        unless on (host, app, drill)
+        (label_replace(max by (host, service, drill) (traefik_service_server_up{service=~".*(nax9srpks6z7w1jgpebiuwuo|d18vjytnnuq6xyzi71ulnnhk).*"} == 1), "app", "website", "service", ".*"))
+        and on (host)
+        (max by (host) (up{job="cadvisor"}) == 1)
+      )
+      or
+      (
+        (
+          (label_replace(sum by (host, service, drill) (increase(traefik_router_requests_total{service=~".*9gqubsq4lxubaxm27v1mtq9u.*"}[30m])), "app", "course-platform", "service", ".*") > 0)
+          unless on (host, app, drill)
+          (label_replace(count by (host, name, drill) (container_health_state{name=~"9gqubsq4lxubaxm27v1mtq9u.*"} == 1), "app", "course-platform", "name", ".*") > 0)
+        )
+        unless on (host, app, drill)
+        (label_replace(max by (host, service, drill) (traefik_service_server_up{service=~".*9gqubsq4lxubaxm27v1mtq9u.*"} == 1), "app", "course-platform", "service", ".*"))
+        and on (host)
+        (max by (host) (up{job="cadvisor"}) == 1)
+      )
+      or
+      (
+        (
+          (label_replace(sum by (host, service, drill) (increase(traefik_router_requests_total{service=~".*w3mxfr6wzjnpg3hqaw3y0obq.*"}[30m])), "app", "aisl", "service", ".*") > 0)
+          unless on (host, app, drill)
+          (label_replace(count by (host, name, drill) (container_health_state{name=~"w3mxfr6wzjnpg3hqaw3y0obq.*"} == 1), "app", "aisl", "name", ".*") > 0)
+        )
+        unless on (host, app, drill)
+        (label_replace(max by (host, service, drill) (traefik_service_server_up{service=~".*w3mxfr6wzjnpg3hqaw3y0obq.*"} == 1), "app", "aisl", "service", ".*"))
+        and on (host)
+        (max by (host) (up{job="cadvisor"}) == 1)
+      )
+      or
+      (
+        (
+          (label_replace(sum by (host, service, drill) (increase(traefik_router_requests_total{service=~".*oascx5kjeimc0ivpttag9z3q.*"}[30m])), "app", "relay", "service", ".*") > 0)
+          unless on (host, app, drill)
+          (label_replace(count by (host, name, drill) (container_health_state{name=~"oascx5kjeimc0ivpttag9z3q.*"} == 1), "app", "relay", "name", ".*") > 0)
+        )
+        unless on (host, app, drill)
+        (label_replace(max by (host, service, drill) (traefik_service_server_up{service=~".*oascx5kjeimc0ivpttag9z3q.*"} == 1), "app", "relay", "service", ".*"))
+        and on (host)
+        (max by (host) (up{job="cadvisor"}) == 1)
+      )
+      or
+      (
+        (
+          (label_replace(sum by (host, service, drill) (increase(traefik_router_requests_total{service=~".*hrnxnzjrogoulxzotrymwjx4.*"}[30m])), "app", "slack-mod-app", "service", ".*") > 0)
+          unless on (host, app, drill)
+          (label_replace(count by (host, name, drill) (container_health_state{name=~"hrnxnzjrogoulxzotrymwjx4.*"} == 1), "app", "slack-mod-app", "name", ".*") > 0)
+        )
+        unless on (host, app, drill)
+        (label_replace(max by (host, service, drill) (traefik_service_server_up{service=~".*hrnxnzjrogoulxzotrymwjx4.*"} == 1), "app", "slack-mod-app", "service", ".*"))
+        and on (host)
+        (max by (host) (up{job="cadvisor"}) == 1)
+      )
+    for: 3m
+    keep_firing_for: 5m
     labels:
       severity: critical
       class: F4
+      user_facing: "true"
+    annotations:
+      summary: "F4 {{ $labels.app }} has no healthy backends on {{ $labels.host }} (service {{ $labels.service }})"
+      description: "Production app {{ $labels.app }} (service {{ $labels.service }}) on {{ $labels.host }} had Traefik traffic in the last 30m but reports zero healthy Docker containers for 1m. Check the app, proxy, and recent deploy; users are seeing 5xx via catchall."
+  # t4280u Chunk 2 (GAP-04): catches Traefik @docker router disappearance
+  # immediately when requests fall through to catchall@file — even if
+  # cAdvisor is down. Hash-independent backstop for any current or future
+  # @docker service (including previews not listed above).
+  - alert: F4_catchall_503_burst
+    expr: sum by (host, drill) (rate(traefik_router_requests_total{router="catchall@file",code=~"502|503|504"}[1m])) > 0.2
+    for: 1m
+    keep_firing_for: 5m
+    labels:
+      severity: critical
+      class: F4
+      user_facing: "true"
+    annotations:
+      summary: "F4 catchall 503 burst on {{ $labels.host }} (>0.2 rps)"
+      description: "Traefik catchall@file on {{ $labels.host }} is serving >0.2 502/503/504 per second for 1m: an @docker router disappeared and unmatched traffic is failing. Check backends and recent deploys."
+  - alert: F4_5xx_rate_high
+    expr: sum by (host, router) (rate(traefik_router_requests_total{code=~"502|503|504"}[1m])) > 1
+    for: 1m
+    keep_firing_for: 5m
+    labels:
+      severity: critical
+      class: F4
+      user_facing: "true"
     annotations:
       summary: "F4 elevated 5xx rate on {{ $labels.router }} at {{ $labels.host }}"
       description: "Traefik has served more than 1 502/503/504 response per second for at least 1m. Check backend health and host pressure."
   - alert: F4_cpu_pressure_high
-    expr: rate(node_pressure_cpu_waiting_seconds_total[2m]) > 0.3
-    for: 3m
+    expr: |
+      (
+        rate(node_pressure_cpu_waiting_seconds_total[2m]) > 0.65
+      )
+      or
+      (
+        max by (host) (ALERTS{alertname="F4_cpu_pressure_high", alertstate="firing"}) == 1
+        and on (host)
+        rate(node_pressure_cpu_waiting_seconds_total[2m]) > 0.50
+      )
+    for: 15m
     labels:
       severity: warning
       class: F4
     annotations:
       summary: "F4 CPU pressure high on {{ $labels.host }}"
-      description: "Linux CPU pressure has exceeded 30% for 3m. Check worker load and healthcheck churn."
+      description: "Linux CPU pressure has exceeded 65% for 15m (recovers below 50%). Fired continuously for 27 days at the old 30%/3m threshold; sub-threshold host pressure belongs in the daily digest, not in mail. Check worker load and healthcheck churn."
   - alert: F4_host_load_high
     expr: node_load1 > 16
     for: 5m

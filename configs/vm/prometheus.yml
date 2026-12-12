@@ -37,6 +37,8 @@ scrape_configs:
         labels: { host: agent-hub-vm, __metrics_path__: /node-metrics }
 
   - job_name: cadvisor
+    scrape_interval: 30s
+    scrape_timeout: 25s
     static_configs:
       - targets: ["10.100.0.2:9101"]
         labels: { host: contabo-b }
@@ -73,6 +75,14 @@ scrape_configs:
         labels: { host: contabo-b, proxy: coolify-proxy }
 
   # A1 production HTTPS targets. Failures here are real outages and page prod-real.
+  # t4280u Chunk 2 (GAP-06): all 9 production apps. Retired
+  # https://prod.datatalks.club/ removed (blackbox permanently red since Dec 5,
+  # recovery-monitor public check stuck at streak=1136).
+  # certificate.datatalks.club serves its SPA at /index.html (root is a
+  # CloudFront/S3 403); mod.dtcdev.click answers 302 and lives in the
+  # blackbox-https-auth job with the auth-redirect module below.
+  # agent-hub-vm has no public :443 (HTTP :80 only, covered by the node job +
+  # hub.dtcdev.click TLS leg), so it is deliberately not probed here.
   - job_name: blackbox-https
     scrape_interval: 15s
     metrics_path: /probe
@@ -83,13 +93,34 @@ scrape_configs:
         - https://relay.datatalks.club/health/
         - https://courses.datatalks.club/
         - https://datatalks.club/
-        labels: { host: contabo-a, prober: blackbox }
-      - targets:
-        - https://prod.datatalks.club/
+        - https://ops.dtcdev.click/api/health
+        - https://dapier.dtcdev.click/health
+        - https://hub.dtcdev.click/health
+        - https://certificate.datatalks.club/index.html
         labels: { host: contabo-a, prober: blackbox }
       - targets:
         - https://aishippinglabs.com/ping
         labels: { host: contabo-b, prober: blackbox }
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9115
+
+  # t4280u Chunk 2 (GAP-06): mod.dtcdev.click answers 200/302 (OAuth redirect);
+  # the auth-redirect module additionally tolerates 401 while still proving
+  # TLS validity and non-5xx. A1_https_down covers blackbox-https(-auth).
+  - job_name: blackbox-https-auth
+    scrape_interval: 15s
+    metrics_path: /probe
+    params:
+      module: [http_2xx_or_auth_redirect]
+    static_configs:
+      - targets:
+        - https://mod.dtcdev.click/
+        labels: { host: contabo-a, prober: blackbox }
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target

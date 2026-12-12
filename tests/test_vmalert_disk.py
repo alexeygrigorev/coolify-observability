@@ -13,12 +13,12 @@ AM_TMPL = ROOT / "configs" / "alertmanager" / "alertmanager.yml.template"
 # inodes warn <10% / crit <5%; fstype guard tmpfs|overlay|squashfs|vfat|fuse.*;
 # NodeExporterAbsent for contabo-a, contabo-b, hetzner.
 REQUIRED_DISK_ALERTS = {
-    "A2_disk_warn": ("warning", {"0.15", "fstype"}),
-    "A2_disk_crit": ("critical", {"0.08", "0.10", "alertstate"}),
-    "A2_disk_fill_predict": ("warning", {"predict_linear", "86400", "0.4"}),
-    "A2_disk_inodes_warn": ("warning", {"node_filesystem_files_free", "0.1"}),
-    "A2_disk_inodes_crit": ("critical", {"node_filesystem_files_free", "0.05"}),
-    "A2_disk_fill_6h": ("critical", {"predict_linear", "21600", "0.15"}),
+    "A2_disk_warn": ("warning", {"0.15", "fstype", "min by (host, device)"}),
+    "A2_disk_crit": ("critical", {"0.08", "0.10", "alertstate", "min by (host, device)"}),
+    "A2_disk_fill_predict": ("warning", {"predict_linear", "86400", "0.4", "min by (host, device)"}),
+    "A2_disk_inodes_warn": ("warning", {"node_filesystem_files_free", "0.1", "min by (host, device)"}),
+    "A2_disk_inodes_crit": ("critical", {"node_filesystem_files_free", "0.05", "min by (host, device)"}),
+    "A2_disk_fill_6h": ("critical", {"predict_linear", "21600", "0.15", "min by (host, device)"}),
 }
 FSTYPE_GUARD = 'fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"'
 EXPECTED_ABSENT_HOSTS = {"contabo-a", "contabo-b", "hetzner", "agent-hub-vm"}
@@ -70,7 +70,7 @@ def test_disk_annotations_name_host_and_mountpoint():
         for field in ("summary", "description"):
             value = annotations[field]
             assert "{{ $labels.host }}" in value, f"{alert} {field} must name the host"
-            assert "{{ $labels.mountpoint }}" in value, f"{alert} {field} must name the mount"
+            assert "{{ $labels.device }}" in value, f"{alert} {field} must name the device"
             assert "all hosts" not in value.lower(), f"{alert} {field} must identify the firing series"
 
 
@@ -142,16 +142,15 @@ def test_routing_real_to_prod_drills_to_dev():
     # f5d8e22b AC3 slowness route adds a third child receiver (dev-only mail
     # from alerts@dtcdev.click) without widening prod-real.
     child = {c["receiver"] for c in route["routes"]}
-    # t2813u/t2814u: plus the mail-less obs-log receiver for A1 (paged once by healthcheck).
+    # t4280u Chunk 2: A1 pages prod-real again; obs-log stays only for the
+    # a3464663 A5_cadvisor_signal_degraded inhibit source (never mail).
     assert child == {"dev-only", "slowness-dev", "obs-log"}
     matchers = [m for c in route["routes"] for m in c["matchers"]]
     assert any('drill="true"' in m for m in matchers)
     assert any('canary' in m for m in matchers)
     dev = receivers["dev-only"]
     assert [e["to"] for e in dev["email_configs"]] == ["dev@dtcdev.click"]
-    # AC5: RESOLVED mails enabled on every dev@-bound email_config; the
-    # alexey@ prod-real leg is deliberately false (t1885u/3bf25bda, deployed
-    # 2026-10-29) to keep RECOVERED noise off Alexey's mailbox.
+    # AC5: RESOLVED mails enabled on every dev@-bound email_config.
     for r in data["receivers"]:
         for e in r.get("email_configs", []):
             if e["to"] == "dev@dtcdev.click":

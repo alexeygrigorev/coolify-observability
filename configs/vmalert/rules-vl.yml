@@ -27,46 +27,90 @@ groups:
       summary: "A7 ERROR burst (>50 ERROR logs per 2m per host)"
       description: "Error-burst path; drill uses canary ERROR injection in Docker suite, prod drill is pipeline-gap only."
 
-# t4278u/t4279u (2026-12-07): user-flow and site-wide 5xx alerts on production
-# website gunicorn access logs (nax9srpks6z7w1jgpebiuwuo / d18vjytnnuq6xyzi71ulnnhk).
-# Group interval 5m makes vmalert's automatic _time:5m window exactly 5 minutes.
-# Grouping by (host, flow, drill) preserves drill="true" on synthetic drill logs
-# (routing to dev-only) while omitting drill on real logs (routing to prod-real -> dev@).
+# t4280u Chunk 2 (2026-12-12): cross-app critical user-flow 5xx on the
+# Traefik access logs shipped by Vector proxy_access_remap
+# (message="traefik_access", fields request_host/request_path/status as
+# strings-or-numbers, drill="true" only on synthetic drill lines).
+# Covers all 5 Contabo web apps by request host + critical-path prefix:
+# website + course platform (apex datatalks.club, contabo-a),
+# AISL (aishippinglabs.com, contabo-b), Relay (relay.datatalks.club,
+# contabo-b), slack-mod-app (mod.dtcdev.click, contabo-a).
+# App comes from the request host (always exact). Flow comes from the path;
+# flow names are app-unique except shared /accounts/* and /events/*/register
+# shapes, which resolve to the website taxonomy (host/app labels still name
+# the real app). Apex datatalks.club hosts website + course platform: cmp_*
+# flow names identify CMP precisely. mod.dtcdev.click coverage is the live
+# enumerated API surface (/api/v1/reports|observations|deleted-messages|
+# ban-requests, /); anything admitted but unmapped lands in
+# unmapped_critical (still pages with the correct app) as a signal to extend
+# the taxonomy. Group interval 5m makes vmalert's automatic _time:5m window
+# exactly 5 minutes.
 - name: obs-uf-user-flows
   type: vlogs
   interval: 5m
   rules:
   - alert: UF_user_flow_5xx
     expr: |
-      container_name:~"^(nax9srpks6z7w1jgpebiuwuo|d18vjytnnuq6xyzi71ulnnhk)(-|$)"
-      | extract_regexp "\"(?P<method>GET|POST) (?P<raw_path>/[^?\\s\"]+)[^\"]* HTTP/[0-9.]+\" (?P<status>5[0-9]{2}) "
-      | filter raw_path:~"^(/courses/register/|/accounts/signup|/accounts/login|/accounts/google/|/academy/api/(signup|confirm)|/academy/.*(signup|register)|/events/[^/]+/[^/]+/register|/events/[^/]+/register)"
-      | copy raw_path as flow
+      traefik_access
+      | filter status:>=500
+      | filter status:<600
+      | filter request_host:~"^(www\\.)?datatalks\\.club$|^(www\\.)?aishippinglabs\\.com$|^relay\\.datatalks\\.club$|^mod\\.dtcdev\\.click$"
+      | filter request_path:~"^(/courses/register/|/accounts/(signup|login|google|password)|/academy/|/events/.*/register|/courses/.*/(homework|project|review|submit|enroll)|/api/|/(login|oauth)|/payments/|/checkout|/billing|/webhooks/stripe|/api/v1/(transactional|campaigns/.*/send)|/webhooks/|/(u|unsubscribe)|/api/v1/(reports|observations|deleted-messages|ban-requests)|/$)"
+      | copy request_host as app
+      | replace_regexp ("^(www\\.)?datatalks\\.club$", "website") at app
+      | replace_regexp ("^(www\\.)?aishippinglabs\\.com$", "aisl") at app
+      | replace_regexp ("^relay\\.datatalks\\.club$", "relay") at app
+      | replace_regexp ("^mod\\.dtcdev\\.click$", "slack-mod-app") at app
+      | copy request_path as flow
       | replace_regexp ("^/courses/register/finish/.*", "courses_register_finish") at flow
       | replace_regexp ("^/courses/register/.*", "courses_register") at flow
       | replace_regexp ("^/accounts/signup.*", "accounts_signup") at flow
       | replace_regexp ("^/accounts/login.*", "accounts_login") at flow
       | replace_regexp ("^/accounts/google/.*", "accounts_google") at flow
+      | replace_regexp ("^/accounts/password.*", "accounts_password") at flow
       | replace_regexp ("^/academy/.*", "academy_signup") at flow
       | replace_regexp ("^/events/.*/register.*", "event_register") at flow
-      | stats by (host, flow, drill) count() as err_count
+      | replace_regexp ("^/courses/.*/(homework|project|review|submit|enroll).*", "cmp_submit") at flow
+      | replace_regexp ("^/api/v1/transactional.*", "relay_transactional") at flow
+      | replace_regexp ("^/api/v1/campaigns/.*/send.*", "relay_campaign_send") at flow
+      | replace_regexp ("^/api/v1/(reports|observations|deleted-messages|ban-requests).*", "mod_api") at flow
+      | replace_regexp ("^/$", "mod_home") at flow
+      | replace_regexp ("^/api/.*", "cmp_api") at flow
+      | replace_regexp ("^/(login|oauth).*", "auth_login") at flow
+      | replace_regexp ("^/payments/.*", "aisl_payment") at flow
+      | replace_regexp ("^/checkout.*", "aisl_checkout") at flow
+      | replace_regexp ("^/billing.*", "aisl_billing") at flow
+      | replace_regexp ("^/webhooks/stripe.*", "aisl_stripe_webhook") at flow
+      | replace_regexp ("^/webhooks/.*", "relay_webhook") at flow
+      | replace_regexp ("^/(u|unsubscribe).*", "relay_unsubscribe") at flow
+      | replace_regexp ("^/.*", "unmapped_critical") at flow
+      | filter flow:~"^(courses_register_finish|courses_register|accounts_signup|accounts_login|accounts_google|accounts_password|academy_signup|event_register|cmp_submit|cmp_api|auth_login|aisl_payment|aisl_checkout|aisl_billing|aisl_stripe_webhook|relay_transactional|relay_campaign_send|relay_webhook|relay_unsubscribe|mod_api|mod_home|unmapped_critical)$"
+      | stats by (host, app, flow, drill) count() as err_count
       | filter err_count:>=3
     labels:
       severity: critical
       class: UF
+      user_facing: "true"
     annotations:
-      summary: "UF user-flow 5xx on {{ $labels.flow }} ({{ $labels.host }}): {{ $value }} in 5m"
-      description: "Production website returned {{ $value }} HTTP 5xx responses in 5m on critical user flow {{ $labels.flow }} (host {{ $labels.host }}). Inspect VictoriaLogs for tracebacks; no tokens, emails, or query strings are included."
-  - alert: UF_site_5xx_any
+      summary: "UF user-flow 5xx on {{ $labels.app }}/{{ $labels.flow }} ({{ $labels.host }}): {{ $value }} in 5m"
+      description: "Production app {{ $labels.app }} returned {{ $value }} HTTP 5xx responses in 5m on critical user flow {{ $labels.flow }} (host {{ $labels.host }}). Inspect VictoriaLogs traefik_access for tracebacks; no tokens, emails, or query strings are included."
+  - alert: UF_app_5xx_any
     expr: |
-      container_name:~"^(nax9srpks6z7w1jgpebiuwuo|d18vjytnnuq6xyzi71ulnnhk)(-|$)"
-      | extract_regexp "\"[A-Z]+ /[^\\s\"]* HTTP/[0-9.]+\" (?P<status>5[0-9]{2}) "
-      | filter status:~"^5[0-9]{2}$"
-      | stats by (host, drill) count() as err_count
+      traefik_access
+      | filter status:>=500
+      | filter status:<600
+      | filter request_host:~"^(www\\.)?datatalks\\.club$|^(www\\.)?aishippinglabs\\.com$|^relay\\.datatalks\\.club$|^mod\\.dtcdev\\.click$"
+      | copy request_host as app
+      | replace_regexp ("^(www\\.)?datatalks\\.club$", "website") at app
+      | replace_regexp ("^(www\\.)?aishippinglabs\\.com$", "aisl") at app
+      | replace_regexp ("^relay\\.datatalks\\.club$", "relay") at app
+      | replace_regexp ("^mod\\.dtcdev\\.click$", "slack-mod-app") at app
+      | stats by (host, app, drill) count() as err_count
       | filter err_count:>=10
     labels:
       severity: critical
       class: UF
+      user_facing: "true"
     annotations:
-      summary: "UF website 5xx burst on {{ $labels.host }}: {{ $value }} in 5m"
-      description: "Production website containers returned {{ $value }} HTTP 5xx responses across all paths in 5m on {{ $labels.host }}. Inspect VictoriaLogs for affected paths and tracebacks."
+      summary: "UF app 5xx burst on {{ $labels.app }} ({{ $labels.host }}): {{ $value }} in 5m"
+      description: "Production app {{ $labels.app }} returned {{ $value }} HTTP 5xx responses across all paths in 5m on {{ $labels.host }}. Inspect VictoriaLogs traefik_access for affected paths and tracebacks."

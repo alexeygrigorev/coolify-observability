@@ -36,6 +36,8 @@ def test_metrics_stores_have_audited_retention_and_memory_caps():
 def test_cadvisor_scrapes_both_hosts_and_bounds_deploy_cardinality():
     config = yaml.safe_load((ROOT / "configs/vm/prometheus.yml").read_text())
     cadvisor = next(job for job in config["scrape_configs"] if job["job_name"] == "cadvisor")
+    assert cadvisor["scrape_interval"] == "30s"
+    assert cadvisor["scrape_timeout"] == "25s"
     hosts = {
         static["labels"]["host"]
         for static in cadvisor["static_configs"]
@@ -90,15 +92,34 @@ def test_vector_proxy_access_logs_are_allowlisted_on_both_hosts():
 
 def test_blackbox_covers_aishl_and_website_production_every_15_seconds():
     config = yaml.safe_load((ROOT / "configs/vm/prometheus.yml").read_text())
-    job = next(job for job in config["scrape_configs"] if job["job_name"] == "blackbox-https")
+    jobs = {job["job_name"]: job for job in config["scrape_configs"]}
+    job = jobs["blackbox-https"]
     targets = {
         target
         for static in job["static_configs"]
         for target in static["targets"]
     }
+    auth_targets = {
+        target
+        for static in jobs["blackbox-https-auth"]["static_configs"]
+        for target in static["targets"]
+    }
     assert job["scrape_interval"] == "15s"
     assert "https://aishippinglabs.com/ping" in targets
-    assert "https://prod.datatalks.club/" in targets
+    # t4280u Chunk 2: retired host removed, 9 production apps covered.
+    assert "https://prod.datatalks.club/" not in targets
+    for expected in (
+        "https://datatalks.club/",
+        "https://courses.datatalks.club/",
+        "https://relay.datatalks.club/health/",
+        "https://ops.dtcdev.click/api/health",
+        "https://dapier.dtcdev.click/health",
+        "https://hub.dtcdev.click/health",
+        "https://certificate.datatalks.club/index.html",
+    ):
+        assert expected in targets, expected
+    assert auth_targets == {"https://mod.dtcdev.click/"}
+    assert jobs["blackbox-https-auth"]["params"] == {"module": ["http_2xx_or_auth_redirect"]}
 
 
 def test_f4_h2_and_h5_alerts_cover_the_verified_gaps():
@@ -127,6 +148,10 @@ def test_f4_h2_and_h5_alerts_cover_the_verified_gaps():
     assert "0.85" in alerts["H2_container_memory_high"]["expr"]
     assert "container_oom_events_total" in alerts["H2_container_oom_kill"]["expr"]
     assert "container_health_state" in alerts["H5_container_unhealthy"]["expr"]
+    assert alerts["F4_cpu_pressure_high"]["for"] == "15m"
+    assert "> 0.65" in alerts["F4_cpu_pressure_high"]["expr"]
+    assert "F4_catchall_503_burst" in alerts
+    assert 'router="catchall@file"' in alerts["F4_catchall_503_burst"]["expr"]
     assert "container_start_time_seconds" in alerts["H5_container_restart_burst"]["expr"]
     assert "pg_stat_database_numbackends" in alerts["H5_postgres_connections_high"]["expr"]
     assert "pg_settings_max_connections" in alerts["H5_postgres_connections_high"]["expr"]

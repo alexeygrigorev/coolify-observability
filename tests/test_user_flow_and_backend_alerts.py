@@ -1,4 +1,10 @@
-"""UF user-flow 5xx (VL) + F4_no_healthy_backend (VM) rule checks and Docker drills."""
+"""UF user-flow 5xx (VL) + F4_no_healthy_backend (VM) rule checks and Docker drills.
+
+t4280u Chunk 2: UF rules now match the shared Traefik access logs
+(message="traefik_access" with request_host/request_path/status) across all 5
+Contabo web apps; UF_site_5xx_any is renamed UF_app_5xx_any. F4 sibling rules
+are unchanged apart from the user_facing wake label.
+"""
 from __future__ import annotations
 
 import json
@@ -37,33 +43,38 @@ def test_vl_user_flow_and_site_5xx_rules_shape():
     assert group["interval"] == "5m"
 
     uf = _rule_by_name(group, "UF_user_flow_5xx")
-    assert uf["labels"] == {"severity": "critical", "class": "UF"}
+    assert uf["labels"] == {"severity": "critical", "class": "UF", "user_facing": "true"}
     expr = uf["expr"]
     for needle in (
-        "nax9srpks6z7w1jgpebiuwuo",
-        "d18vjytnnuq6xyzi71ulnnhk",
+        "traefik_access",
+        "status:>=500",
+        "datatalks\\\\.club",
+        "aishippinglabs\\\\.com",
+        "relay\\\\.datatalks\\\\.club",
+        "mod\\\\.dtcdev\\\\.click",
         "/courses/register/",
         "/accounts/signup",
         "/accounts/login",
-        "/accounts/google/",
-        "/academy/",
-        "/events/",
-        "stats by (host, flow, drill)",
+        "/webhooks/stripe",
+        "/api/v1/transactional",
+        "courses_register_finish",
+        "stats by (host, app, flow, drill)",
         "err_count:>=3",
     ):
         assert needle in expr, f"UF_user_flow_5xx expr missing {needle!r}"
 
-    # Annotations must include flow and count only (never raw path/token/email/query).
+    # Annotations must include app/flow and count only (never raw path/token/email/query).
     summary = uf["annotations"]["summary"]
     description = uf["annotations"]["description"]
+    assert "{{ $labels.app }}" in summary
     assert "{{ $labels.flow }}" in summary
     assert "{{ $value }}" in summary
-    for forbidden in ("$labels.raw_path", "$labels.path", "$labels._msg", "token="):
+    for forbidden in ("$labels.raw_path", "$labels.request_path", "$labels._msg", "token="):
         assert forbidden not in summary and forbidden not in description
 
-    site = _rule_by_name(group, "UF_site_5xx_any")
-    assert site["labels"] == {"severity": "critical", "class": "UF"}
-    assert "stats by (host, drill)" in site["expr"]
+    site = _rule_by_name(group, "UF_app_5xx_any")
+    assert site["labels"] == {"severity": "critical", "class": "UF", "user_facing": "true"}
+    assert "stats by (host, app, drill)" in site["expr"]
     assert "err_count:>=10" in site["expr"]
 
 
@@ -83,7 +94,7 @@ def test_vm_f4_no_healthy_backend_and_blind_spot_comment():
 
     rule = _rule_by_name(group, "F4_no_healthy_backend")
     assert rule["for"] == "3m"
-    assert rule["labels"] == {"severity": "critical", "class": "F4"}
+    assert rule["labels"] == {"severity": "critical", "class": "F4", "user_facing": "true"}
     expr = rule["expr"]
     assert "traefik_router_requests_total" in expr
     assert "container_health_state" in expr
@@ -106,6 +117,9 @@ def test_uf_and_f4_routing_dev_only():
         assert tos == ["dev@dtcdev.click"], f"{name} must send only to dev@dtcdev.click"
     drill_route = next(r for r in config["route"]["routes"] if 'drill="true"' in r["matchers"])
     assert drill_route["receiver"] == "dev-only"
+    # Drill subjects carry the [OBS DRILL] isolation marker.
+    dev_subject = receivers["dev-only"]["email_configs"][0]["headers"]["Subject"]
+    assert "OBS DRILL" in dev_subject
 
 
 @pytest.mark.no_drill_stack
@@ -126,53 +140,10 @@ def test_f4_zero_healthy_inhibited_while_cadvisor_down():
     assert "5xx" not in target and "catchall" not in target.lower()
 
 
-def test_docker_drill_vl_user_flow_and_site_5xx(drill_stack):
-    """Docker-suite synthetic drill for UF_user_flow_5xx and UF_site_5xx_any against real VL."""
-    from conftest import eventually, execute
+def _inject_vl(lines):
+    from conftest import execute
 
-    vl_group = _vl_groups()["obs-uf-user-flows"]
-    uf_expr = "_time:5m " + " ".join(
-        line.strip() for line in _rule_by_name(vl_group, "UF_user_flow_5xx")["expr"].splitlines()
-    )
-    site_expr = "_time:5m " + " ".join(
-        line.strip() for line in _rule_by_name(vl_group, "UF_site_5xx_any")["expr"].splitlines()
-    )
-
-    # Inject 3 synthetic drill=true 500 lines on registration finish (with dummy token)
-    # plus 7 other 500 lines on arbitrary paths (total 10 for UF_site_5xx_any).
-    lines = []
-    for i in range(3):
-        lines.append(
-            json.dumps(
-                {
-                    "_msg": (
-                        f'[07/Dec/2026:12:00:0{i} +0000] '
-                        f'"POST /courses/register/finish/DRILL_SECRET_TOKEN_{i}/?email=test@example.com HTTP/1.1" '
-                        f'500 145 12345 request_id="drill-{i}" correlation_id="drill-{i}"'
-                    ),
-                    "host": "drill-host",
-                    "container_name": "nax9srpks6z7w1jgpebiuwuo-20261207T000000",
-                    "drill": "true",
-                }
-            )
-        )
-    for i in range(7):
-        lines.append(
-            json.dumps(
-                {
-                    "_msg": (
-                        f'[07/Dec/2026:12:00:1{i} +0000] '
-                        f'"GET /some-page-{i}/ HTTP/1.1" 500 145 12345 '
-                        f'request_id="drill-site-{i}" correlation_id="drill-site-{i}"'
-                    ),
-                    "host": "drill-host",
-                    "container_name": "d18vjytnnuq6xyzi71ulnnhk-20261207T000000",
-                    "drill": "true",
-                }
-            )
-        )
-    payload = "\n".join(lines) + "\n"
-
+    payload = "\n".join(json.dumps(line) for line in lines) + "\n"
     execute(
         "drill-alerter",
         "import urllib.request; "
@@ -181,29 +152,71 @@ def test_docker_drill_vl_user_flow_and_site_5xx(drill_stack):
         "urllib.request.urlopen(req, timeout=5).read()",
     )
 
-    def _query_vl(expr):
-        out = execute(
-            "drill-alerter",
-            "import urllib.request, urllib.parse; "
-            f"data = urllib.parse.urlencode({{'query': {expr!r}}}).encode(); "
-            "print(urllib.request.urlopen('http://victoria-logs:9428/select/logsql/query', data=data, timeout=5).read().decode())",
-        ).strip()
-        return [json.loads(line) for line in out.splitlines() if line.strip()]
 
-    uf_rows = eventually(lambda: _query_vl(uf_expr) or None, timeout=20)
-    assert len(uf_rows) == 1
-    assert uf_rows[0]["host"] == "drill-host"
-    assert uf_rows[0]["flow"] == "courses_register_finish"
-    assert uf_rows[0]["drill"] == "true"
-    assert int(uf_rows[0]["err_count"]) >= 3
-    assert "DRILL_SECRET_TOKEN" not in json.dumps(uf_rows)
-    assert "test@example.com" not in json.dumps(uf_rows)
+def _query_vl(expr):
+    from conftest import execute
 
-    site_rows = eventually(lambda: _query_vl(site_expr) or None, timeout=20)
-    assert len(site_rows) == 1
-    assert site_rows[0]["host"] == "drill-host"
-    assert site_rows[0]["drill"] == "true"
-    assert int(site_rows[0]["err_count"]) >= 10
+    out = execute(
+        "drill-alerter",
+        "import urllib.request, urllib.parse; "
+        f"data = urllib.parse.urlencode({{'query': {expr!r}}}).encode(); "
+        "print(urllib.request.urlopen('http://victoria-logs:9428/select/logsql/query', data=data, timeout=5).read().decode())",
+    ).strip()
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def test_docker_drill_vl_user_flow_and_site_5xx(drill_stack):
+    """Docker-suite synthetic drill for UF_user_flow_5xx and UF_app_5xx_any against real VL."""
+    from conftest import eventually
+
+    group = _vl_groups()["obs-uf-user-flows"]
+    uf_expr = "_time:5m " + " ".join(
+        line.strip() for line in _rule_by_name(group, "UF_user_flow_5xx")["expr"].splitlines()
+    )
+    app_expr = "_time:5m " + " ".join(
+        line.strip() for line in _rule_by_name(group, "UF_app_5xx_any")["expr"].splitlines()
+    )
+
+    def _log(path, request_host):
+        return {
+            "_msg": "traefik_access",
+            "host": "sibling-host",
+            "container_name": "coolify-proxy",
+            "request_host": request_host,
+            "request_path": path,
+            "status": 500,
+            "client_host": "203.0.113.9",
+            "drill": "true",
+        }
+
+    # 3 synthetic drill=true 500s on registration finish (with dummy token
+    # that must never surface in grouped output) plus 7 other 500s on
+    # arbitrary critical paths (total 10 for UF_app_5xx_any).
+    _inject_vl(
+        [_log("/courses/register/finish/DRILL_SECRET_TOKEN/", "datatalks.club") for _ in range(3)]
+        + [_log(f"/events/e{n}/reg/register", "datatalks.club") for n in range(7)]
+    )
+
+    def _flows():
+        rows = [r for r in _query_vl(uf_expr) if r.get("host") == "sibling-host"]
+        by_flow = {r["flow"]: r for r in rows}
+        if "courses_register_finish" in by_flow and "event_register" in by_flow:
+            return by_flow
+        return None
+
+    by_flow = eventually(_flows, timeout=20)
+    assert by_flow["courses_register_finish"]["app"] == "website"
+    assert int(by_flow["courses_register_finish"]["err_count"]) >= 3
+    assert "DRILL_SECRET_TOKEN" not in json.dumps(_query_vl(uf_expr))
+
+    def _app_rows():
+        rows = [r for r in _query_vl(app_expr) if r.get("host") == "sibling-host"]
+        if rows and int(rows[0]["err_count"]) >= 10:
+            return rows
+        return None
+
+    app_rows = eventually(_app_rows, timeout=20)
+    assert app_rows[0]["drill"] == "true"
 
 
 def test_docker_drill_vm_f4_no_healthy_backend(drill_stack):

@@ -5,7 +5,14 @@ services:
   cadvisor:
     image: ghcr.io/google/cadvisor:0.55.1
     container_name: obs-cadvisor
-    command: ["--store_container_labels=false", "--housekeeping_interval=30s"]
+  # t4280u Chunk 2 (GAP-05/N2): trim per-container series and shorten the
+  # housekeeping cycle so contabo-b stops flapping A5_cadvisor_down; scrape
+  # interval/timeout (30s/25s) live in configs/vm/prometheus.yml.
+  # NOTE: --store_container_labels is deliberately false. Setting it true
+  # ballooned the contabo-a /metrics payload to 61MB and pushed scrapes past
+  # any sane timeout; none of the vmalert rules need container labels
+  # (joins use the container name, which is always present).
+    command: ["--docker_only=true", "--store_container_labels=false", "--housekeeping_interval=15s", "--max_housekeeping_interval=30s", "--disable_metrics=percpu,sched,tcp,udp,disk,diskIO,hugetlb,referenced_memory,cpu_topology,resctrl,advtcp,cpuset,memory_numa,process"]
     restart: unless-stopped
     privileged: true
     devices:

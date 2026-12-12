@@ -34,8 +34,8 @@ def test_a1_canary_routes_dev_only_and_real_outage_pages_prod():
     real = alerts["A1_https_down"]
     canary = alerts["A1_https_canary"]
 
-    assert real["expr"] == 'probe_success{job="blackbox-https"} == 0'
-    assert real["labels"] == {"severity": "critical", "class": "A1"}
+    assert real["expr"] == 'probe_success{job=~"blackbox-https(-auth)?"} == 0'
+    assert real["labels"] == {"severity": "critical", "class": "A1", "user_facing": "true"}
     real_annotations = " ".join(real["annotations"].values()).lower()
     for drill_phrase in ("prod-safe canary fault", "real site stays up", "drill:"):
         assert drill_phrase not in real_annotations
@@ -46,11 +46,28 @@ def test_a1_canary_routes_dev_only_and_real_outage_pages_prod():
 
     scrape_jobs = yaml.safe_load(PROMETHEUS.read_text())["scrape_configs"]
     jobs = {job["job_name"]: job for job in scrape_jobs}
-    real_targets = jobs["blackbox-https"]["static_configs"][0]["targets"]
+    real_targets = {
+        target
+        for job in (jobs["blackbox-https"], jobs["blackbox-https-auth"])
+        for static in job["static_configs"]
+        for target in static["targets"]
+    }
     canary_targets = jobs["blackbox-https-canary"]["static_configs"][0]["targets"]
-    assert all(target.startswith("https://") for target in real_targets)
-    assert canary_targets == ["http://127.0.0.1:9116/health"]
+    for expected in (
+        "https://datatalks.club/",
+        "https://courses.datatalks.club/",
+        "https://relay.datatalks.club/health/",
+        "https://aishippinglabs.com/ping",
+        "https://ops.dtcdev.click/api/health",
+        "https://dapier.dtcdev.click/health",
+        "https://hub.dtcdev.click/health",
+        "https://certificate.datatalks.club/index.html",
+        "https://mod.dtcdev.click/",
+    ):
+        assert expected in real_targets, expected
+    assert not [t for t in real_targets if "prod.datatalks.club" in t]
     assert jobs["blackbox-https-canary"]["static_configs"][0]["labels"]["drill"] == "true"
+    assert canary_targets == ["http://127.0.0.1:9116/health"]
 
     canary_service = yaml.safe_load(DOCKER_COMPOSE.read_text())["services"]["obs-a1-https-canary"]
     canary_command = "".join(canary_service["command"])
@@ -78,8 +95,8 @@ def test_a1_canary_routes_dev_only_and_real_outage_pages_prod():
                 matches = labels.get("drill") == "true"
             elif matcher == 'alertname=~".*canary.*"':
                 matches = re.fullmatch(r".*canary.*", labels.get("alertname", "")) is not None
-            elif matcher == 'alertname="A1_https_down"':
-                matches = labels.get("alertname") == "A1_https_down"
+            elif matcher == 'alertname="A5_cadvisor_signal_degraded"':
+                matches = labels.get("alertname") == "A5_cadvisor_signal_degraded"
             elif matcher == 'class="A10"':
                 matches = labels.get("class") == "A10"
             elif matcher == 'severity="warning"':
@@ -90,10 +107,11 @@ def test_a1_canary_routes_dev_only_and_real_outage_pages_prod():
                 return child["receiver"]
         return route["receiver"]
 
-    # t2813u/t2814u: A1 is grouped into the service incident mailed by the
-    # healthcheck/dead-man; it must not mail a second time.
-    assert receiver_for({**real["labels"], "alertname": "A1_https_down"}) == "obs-log"
-    assert not receivers["obs-log"].get("email_configs")
+    # t4280u Chunk 2: A1 is a 2m prod-real backup to the off-Contabo dead-man;
+    # the old t2813u/t2814u mail-less obs-log route is removed.
+    assert receiver_for({**real["labels"], "alertname": "A1_https_down"}) == "prod-real"
+    assert receiver_for({"alertname": "A5_cadvisor_signal_degraded"}) == "obs-log"
+    assert real["for"] == "2m"
     assert real["keep_firing_for"] == "5m"
     assert receiver_for({**canary["labels"], "alertname": "A1_https_canary"}) == "dev-only"
 
