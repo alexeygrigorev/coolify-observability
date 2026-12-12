@@ -142,8 +142,8 @@ def test_vm_generalized_no_healthy_backend_and_catchall():
     assert "F4_all_backends_down" in raw_vm and "blind spot" in raw_vm.lower()
 
     rules = _vm_rules()
-    # Website-only sibling rule stays intact.
-    assert rules["F4_no_healthy_backend"]["for"] == "1m"
+    # Website-only sibling rule stays intact (a3464663: for 3m with guards).
+    assert rules["F4_no_healthy_backend"]["for"] == "3m"
     assert rules["F4_no_healthy_backend"]["labels"]["user_facing"] == "true"
 
     rule = rules["F4_prod_service_no_healthy_backend"]
@@ -188,7 +188,10 @@ def test_a1_two_minute_backup_to_prod_real():
     config = yaml.safe_load(ALERTMANAGER.read_text())
     routes = config["route"]["routes"]
     assert not [r for r in routes if 'A1_https_down' in r["matchers"][0]]
-    assert "obs-log" not in {r["name"] for r in config["receivers"]}
+    # a3464663: obs-log stays for the mail-less A5_cadvisor_signal_degraded
+    # inhibit source; A1 itself pages prod-real (asserted below).
+    receivers = {r["name"]: r for r in config["receivers"]}
+    assert not receivers["obs-log"].get("email_configs")
 
     scrape = yaml.safe_load(PROMETHEUS.read_text())["scrape_configs"]
     jobs = {job["job_name"]: job for job in scrape}
