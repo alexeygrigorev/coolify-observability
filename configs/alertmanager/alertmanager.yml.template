@@ -39,6 +39,9 @@ route:
   # Drill/canary routes above keep precedence.
   - matchers: [ 'alertname="A1_https_down"' ]
     receiver: 'obs-log'
+  # a3464663: cadvisor-degraded is an inhibit source only, never mail.
+  - matchers: [ 'alertname="A5_cadvisor_signal_degraded"' ]
+    receiver: 'obs-log'
   # Both A10 rules use the slowness subject. Drills keep precedence.
   - matchers: [ 'class="A10"' ]
     receiver: 'slowness-dev'
@@ -112,5 +115,12 @@ receivers:
 # inert until that rule exists.
 inhibit_rules:
 - source_matchers: [alertname="A5_cadvisor_down"]
+  target_matchers: [alertname=~"F4_no_healthy_backend|F4_prod_service_no_healthy_backend"]
+  equal: ['host']
+# a3464663: A5_cadvisor_down needs 2m of up==0, but on 2026-12-12 up stayed 1
+# while scrapes took 6-25s and health series vanished. The degraded signal
+# (restart <10m, slow or failed scrape, keep_firing_for 10m) silences the
+# zero-healthy legs during every obs-cadvisor restart/redeploy.
+- source_matchers: [alertname="A5_cadvisor_signal_degraded"]
   target_matchers: [alertname=~"F4_no_healthy_backend|F4_prod_service_no_healthy_backend"]
   equal: ['host']

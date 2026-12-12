@@ -345,3 +345,127 @@ def test_docker_replay_f4_obs_restart_20261212(drill_stack):
     )
     firing = eventually(_firing_rows, timeout=20)
     assert firing[0]["metric"]["host"] == "replay-host"
+
+
+CADVISOR_COMPOSE = ROOT / "docker-compose.cadvisor.yml"
+
+
+@pytest.mark.no_drill_stack
+def test_cadvisor_signal_degraded_silences_f4_zero_healthy():
+    # a3464663: on 2026-12-12 up{job="cadvisor"} stayed 1 while scrapes took
+    # 6-25s and named health series vanished, so up-only guards were not
+    # enough. A non-paging degraded signal must veto/inhibit the F4
+    # zero-healthy legs during every cadvisor restart or slow scrape.
+    group = _vm_groups()["obs-a5-container"]
+    rule = _rule_by_name(group, "A5_cadvisor_signal_degraded")
+    expr = rule["expr"]
+    assert 'up{job="cadvisor"} == 0' in expr
+    assert 'scrape_duration_seconds{job="cadvisor"} > 3' in expr
+    assert 'process_start_time_seconds{job="cadvisor"}) < 600' in expr
+    assert "for" not in rule
+    assert rule["keep_firing_for"] == "10m"
+    assert rule["labels"]["severity"] == "info"
+
+    f4 = _rule_by_name(_vm_groups()["obs-f4-infra-health"], "F4_no_healthy_backend")["expr"]
+    assert 'scrape_duration_seconds{job="cadvisor"} > 3' in f4
+    assert 'process_start_time_seconds{job="cadvisor"}) < 600' in f4
+
+    config = yaml.safe_load(ALERTMANAGER.read_text())
+    route = next(
+        r for r in config["route"]["routes"]
+        if r.get("matchers") == ['alertname="A5_cadvisor_signal_degraded"']
+    )
+    assert route["receiver"] == "obs-log"
+    inhibit = next(
+        r for r in config["inhibit_rules"]
+        if r.get("source_matchers") == ['alertname="A5_cadvisor_signal_degraded"']
+    )
+    target = " ".join(inhibit["target_matchers"])
+    assert "F4_no_healthy_backend" in target
+    assert "F4_prod_service_no_healthy_backend" in target
+    assert inhibit["equal"] == ["host"]
+    assert "5xx" not in target and "catchall" not in target.lower()
+
+
+@pytest.mark.no_drill_stack
+def test_cadvisor_keeps_container_labels_off():
+    # a3464663 root cause: --store_container_labels=true blew the cAdvisor
+    # exposition up to ~62MB (6-25s scrapes) and VM dropped the `name` label,
+    # erasing container_health_state for every app. Keep it off.
+    command = yaml.safe_load(CADVISOR_COMPOSE.read_text())["services"]["cadvisor"]["command"]
+    assert "--store_container_labels=false" in command
+    assert "--store_container_labels=true" not in command
+
+
+def test_docker_replay_cadvisor_degraded_20261212(drill_stack):
+    """Replay of the real 2026-12-12 signal shape on contabo-a (a3464663).
+
+    Live VM at 20:10Z: up{job="cadvisor"}=1, scrape_duration 8.8s, cadvisor
+    process 53s old, no named container_health_state, and (slack-mod-app
+    case) no traefik_service_server_up series to veto on. F4 must stay silent
+    and A5_cadvisor_signal_degraded must fire for the host (inhibit source).
+    20:15Z shape (25s scrape, older process) is degraded too. With a healthy
+    cadvisor (fast scrape, old process) the same zero-healthy + traffic state
+    is a real outage and F4 must fire. One host per scenario: VM hides samples
+    newer than its 30s latency offset, so states are not flipped in place.
+    """
+    from conftest import eventually, execute
+
+    groups = _vm_groups()
+    f4_expr = _rule_by_name(groups["obs-f4-infra-health"], "F4_no_healthy_backend")["expr"]
+    degraded_expr = _rule_by_name(groups["obs-a5-container"], "A5_cadvisor_signal_degraded")["expr"]
+
+    def _push_vm(lines_text):
+        execute(
+            "drill-alerter",
+            "import urllib.request; "
+            f"req = urllib.request.Request('http://victoria-metrics:8428/api/v1/import/prometheus', "
+            f"data={lines_text!r}.encode()); "
+            "urllib.request.urlopen(req, timeout=5).read()",
+        )
+
+    def _query(query, host):
+        raw = execute(
+            "drill-alerter",
+            "import urllib.request, urllib.parse; "
+            f"data = urllib.parse.urlencode({{'query': {query!r}}}).encode(); "
+            "print(urllib.request.urlopen('http://victoria-metrics:8428/api/v1/query', data=data, timeout=5).read().decode())",
+        )
+        return [r for r in json.loads(raw)["data"]["result"] if r["metric"].get("host") == host]
+
+    def _seed(host, scrape_s, process_age_s):
+        now_ms = int(time.time() * 1000)
+        svc = f'host="{host}",router="origin-website-replay@file",service="http-0-nax9-{host}@docker",code="200"'
+        lines = [
+            f"traefik_router_requests_total{{{svc}}} 100 {now_ms - 600000}",
+            f"traefik_router_requests_total{{{svc}}} 200 {now_ms - 300000}",
+            f"traefik_router_requests_total{{{svc}}} 300 {now_ms - 45000}",
+        ]
+        for ts in (now_ms - 60000, now_ms - 45000):
+            start = ts / 1000 - process_age_s
+            lines += [
+                f'up{{job="cadvisor",host="{host}"}} 1 {ts}',
+                f'scrape_duration_seconds{{job="cadvisor",host="{host}"}} {scrape_s} {ts}',
+                f'process_start_time_seconds{{job="cadvisor",host="{host}"}} {start:.3f} {ts}',
+            ]
+        # No container_health_state and no traefik_service_server_up at all.
+        _push_vm("\n".join(lines) + "\n")
+        traffic = f'sum by (host) (increase(traefik_router_requests_total{{host="{host}"}}[15m])) > 0'
+        eventually(lambda: _query(traffic, host), timeout=20)
+
+    # 20:10Z restart shape: up=1, 8.8s scrape, process 53s old -> silent.
+    _seed("replay-restart-host", 8.82, 53)
+    eventually(lambda: _query(degraded_expr, "replay-restart-host"), timeout=20)
+    assert _query(f4_expr, "replay-restart-host") == []
+
+    # 20:15Z slow-scrape shape: 25s scrape, process 6m old -> still silent.
+    _seed("replay-slow-host", 25.1, 360)
+    eventually(lambda: _query(degraded_expr, "replay-slow-host"), timeout=20)
+    assert _query(f4_expr, "replay-slow-host") == []
+
+    # Healthy cadvisor (0.15s scrape, 4.6 days old), zero healthy containers,
+    # no Traefik pool -> real outage still fires, degraded signal absent.
+    _seed("replay-outage-host", 0.15, 400000)
+    firing = eventually(lambda: _query(f4_expr, "replay-outage-host"), timeout=20)
+    assert firing[0]["metric"]["host"] == "replay-outage-host"
+    assert _query(degraded_expr, "replay-outage-host") == []

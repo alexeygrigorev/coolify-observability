@@ -235,6 +235,33 @@ groups:
     annotations:
       summary: "A5 cadvisor pipeline down"
       description: "Container metadata pipeline down; drill uses synthetic canary above, never touches app containers."
+  # a3464663 (2026-12-12 20:09-20:18Z): obs-cadvisor was recreated on both
+  # Contabo hosts (t4280u Chunk 2 deploy, --store_container_labels=true). The
+  # exposition grew to ~62MB, scrapes took 6-25s while up{job="cadvisor"}
+  # stayed 1, and the named container_health_state series vanished, so every
+  # zero-healthy-backend F4 rule paged a false outage. This non-paging signal
+  # (routed to obs-log) is the restart-time silence: Alertmanager inhibits the
+  # F4 zero-healthy rules on the same host while it fires, and the
+  # F4_no_healthy_backend expression vetoes on the same condition. Covers a
+  # failed scrape, a slow scrape (normal <1.5s) and the first 10m after any
+  # cadvisor (re)start; keep_firing_for holds the silence 10m past recovery
+  # so a late F4 evaluation cannot slip through.
+  - alert: A5_cadvisor_signal_degraded
+    expr: |
+      max by (host) (
+        (up{job="cadvisor"} == 0)
+        or
+        (scrape_duration_seconds{job="cadvisor"} > 3)
+        or
+        ((time() - process_start_time_seconds{job="cadvisor"}) < 600)
+      )
+    keep_firing_for: 10m
+    labels:
+      severity: info
+      class: A5
+    annotations:
+      summary: "A5 cadvisor health signal degraded on {{ $labels.host }} (restart, slow or failed scrape)"
+      description: "cAdvisor on {{ $labels.host }} restarted <10m ago, scrapes >3s, or is down; container_health_state is untrustworthy. Inhibits F4 zero-healthy-backend pages on this host. Not a page."
 
 - name: obs-a6-scrape-gap
   interval: 30s
@@ -373,6 +400,9 @@ groups:
   #   * veto while Traefik reports ANY healthy website backend on the host
   #     (prefer traefik_service_server_up as the serving signal);
   #   * require a live cadvisor scrape (max by (host) (up{job="cadvisor"}) == 1).
+  #   * veto while cadvisor scrapes are slow (>3s) or it restarted <10m ago:
+  #     on 2026-12-12 up stayed 1 for most of the window, so up alone is not
+  #     enough (see A5_cadvisor_signal_degraded).
   # for: is 3m so a sub-minute scrape gap alone never pages. The 5xx leg is
   # Traefik-native and needs no cadvisor guard. Synthetic drills must push an
   # up{job="cadvisor",host="drill-host"} == 1 series alongside traffic, see
@@ -398,6 +428,14 @@ groups:
         and on (host)
         (
           max by (host) (up{job="cadvisor"}) == 1
+        )
+        unless on (host)
+        (
+          max by (host) (
+            (scrape_duration_seconds{job="cadvisor"} > 3)
+            or
+            ((time() - process_start_time_seconds{job="cadvisor"}) < 600)
+          )
         )
       )
       or
