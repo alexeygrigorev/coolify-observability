@@ -29,6 +29,12 @@ scrape_configs:
       # 9102 not 9101: 9101 is contabo-a's own cadvisor.
       - targets: ["127.0.0.1:9102"]
         labels: { host: hetzner }
+      # t4280u AC2: agent-hub-vm node_exporter via the allowlisted Caddy
+      # /node-metrics handle (no public :9100; see agent-hub deploy/hub.caddy).
+      # metrics_path stays job-default (/metrics); the per-target
+      # __metrics_path__ label keeps the series on job="node".
+      - targets: ["agent-hub-vm.dtcdev.click:80"]
+        labels: { host: agent-hub-vm, __metrics_path__: /node-metrics }
 
   - job_name: cadvisor
     static_configs:

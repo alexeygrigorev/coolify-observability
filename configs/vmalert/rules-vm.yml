@@ -149,6 +149,17 @@ groups:
     annotations:
       summary: "A2 node_exporter absent/down on hetzner"
       description: "No up{job=node} series or up==0 for hetzner for 5m. Host or SSH tunnel/agent down; disk guard blind on this host."
+  # t4280u AC2: agent-hub-vm (GCP Hub VM) telemetry blind-spot closure.
+  - alert: A2_node_exporter_absent
+    expr: absent(up{job="node",host="agent-hub-vm"}) or up{job="node",host="agent-hub-vm"} == 0
+    for: 5m
+    labels:
+      severity: warning
+      class: A2
+      host: agent-hub-vm
+    annotations:
+      summary: "A2 node_exporter absent/down on agent-hub-vm"
+      description: "No up{job=node} series or up==0 for agent-hub-vm for 5m. Host or Caddy /node-metrics endpoint down; disk/RAM/CPU guards blind on this host."
   # Live probe 2026-10-26: node_exporter does not expose /tmp/obs-a2 tmpfs (no series after 35s),
   # so the real tmpfs canary cannot fire. Synthetic canary proves vmalert->AM->dev@ path for A2 class.
   - alert: A2_disk_canary
