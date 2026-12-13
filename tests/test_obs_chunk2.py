@@ -29,7 +29,6 @@ unit = pytest.mark.no_drill_stack
 
 APP_HASHES = {
     "website": ("nax9srpks6z7w1jgpebiuwuo", "d18vjytnnuq6xyzi71ulnnhk"),
-    "course-platform": ("9gqubsq4lxubaxm27v1mtq9u",),
     "aisl": ("w3mxfr6wzjnpg3hqaw3y0obq",),
     "relay": ("oascx5kjeimc0ivpttag9z3q",),
     "slack-mod-app": ("hrnxnzjrogoulxzotrymwjx4",),
@@ -151,6 +150,8 @@ def test_vm_generalized_no_healthy_backend_and_catchall():
     assert rule["keep_firing_for"] == "5m"
     assert rule["labels"] == {"severity": "critical", "class": "F4", "user_facing": "true"}
     expr = rule["expr"]
+    assert "9gqubsq4lxubaxm27v1mtq9u" not in expr
+    assert "retired-cmp-unmatched@file" in rules["F4_5xx_rate_high"]["expr"]
     for app, hashes in APP_HASHES.items():
         assert f'"app", "{app}"' in expr, app
         for h in hashes:
@@ -203,7 +204,6 @@ def test_a1_two_minute_backup_to_prod_real():
     }
     for expected in (
         "https://datatalks.club/",
-        "https://courses.datatalks.club/",
         "https://relay.datatalks.club/health/",
         "https://aishippinglabs.com/ping",
         "https://ops.dtcdev.click/api/health",
@@ -213,7 +213,7 @@ def test_a1_two_minute_backup_to_prod_real():
         "https://mod.dtcdev.click/",
     ):
         assert expected in targets, expected
-    assert not [t for t in targets if "prod.datatalks.club" in t]
+    assert not [t for t in targets if "prod.datatalks.club" in t or "courses.datatalks.club" in t]
     assert jobs["blackbox-https"]["params"] == {"module": ["http_2xx"]}
     assert jobs["blackbox-https-auth"]["params"] == {"module": ["http_2xx_or_auth_redirect"]}
 

@@ -106,11 +106,10 @@ def test_blackbox_covers_aishl_and_website_production_every_15_seconds():
     }
     assert job["scrape_interval"] == "15s"
     assert "https://aishippinglabs.com/ping" in targets
-    # t4280u Chunk 2: retired host removed, 9 production apps covered.
+    # Retire the course hosts while preserving the apex and active apps.
     assert "https://prod.datatalks.club/" not in targets
     for expected in (
         "https://datatalks.club/",
-        "https://courses.datatalks.club/",
         "https://relay.datatalks.club/health/",
         "https://ops.dtcdev.click/api/health",
         "https://dapier.dtcdev.click/health",
@@ -140,7 +139,9 @@ def test_f4_h2_and_h5_alerts_cover_the_verified_gaps():
         "H5_postgres_replication_lag",
     }
     assert expected <= alerts.keys()
-    assert alerts["F4_all_backends_down"]["expr"] == "max by (host, service) (traefik_service_server_up) == 0"
+    assert alerts["F4_all_backends_down"]["expr"].startswith("max by (host, service) (traefik_service_server_up{service!~")
+    assert alerts["F4_all_backends_down"]["expr"].endswith(") == 0")
+    assert "9gqubsq4lxubaxm27v1mtq9u" in alerts["F4_all_backends_down"]["expr"]
     assert alerts["F4_all_backends_down"]["for"] == "20s"
     assert "traefik_router_requests_total" in alerts["F4_5xx_rate_high"]["expr"]
     assert "node_pressure_cpu_waiting_seconds_total" in alerts["F4_cpu_pressure_high"]["expr"]

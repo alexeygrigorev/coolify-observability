@@ -75,7 +75,7 @@ scrape_configs:
         labels: { host: contabo-b, proxy: coolify-proxy }
 
   # A1 production HTTPS targets. Failures here are real outages and page prod-real.
-  # t4280u Chunk 2 (GAP-06): all 9 production apps. Retired
+  # Retired CMP hosts are excluded from outage monitoring. Retired
   # https://prod.datatalks.club/ removed (blackbox permanently red since Dec 5,
   # recovery-monitor public check stuck at streak=1136).
   # certificate.datatalks.club serves its SPA at /index.html (root is a
@@ -91,7 +91,6 @@ scrape_configs:
     static_configs:
       - targets:
         - https://relay.datatalks.club/health/
-        - https://courses.datatalks.club/
         - https://datatalks.club/
         - https://ops.dtcdev.click/api/health
         - https://dapier.dtcdev.click/health

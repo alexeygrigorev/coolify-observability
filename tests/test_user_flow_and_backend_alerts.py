@@ -88,9 +88,11 @@ def test_vm_f4_no_healthy_backend_and_blind_spot_comment():
     group = _vm_groups()["obs-f4-infra-health"]
     assert group["interval"] == "30s"
 
-    # Keep F4_all_backends_down intact while adding F4_no_healthy_backend.
+    # The generic backend rule still catches zero healthy servers for active apps.
     existing = _rule_by_name(group, "F4_all_backends_down")
-    assert existing["expr"] == "max by (host, service) (traefik_service_server_up) == 0"
+    assert existing["expr"].startswith("max by (host, service) (traefik_service_server_up{service!~")
+    assert existing["expr"].endswith(") == 0")
+    assert "9gqubsq4lxubaxm27v1mtq9u" in existing["expr"]
 
     rule = _rule_by_name(group, "F4_no_healthy_backend")
     assert rule["for"] == "3m"

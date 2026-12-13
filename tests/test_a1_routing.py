@@ -55,7 +55,6 @@ def test_a1_canary_routes_dev_only_and_real_outage_pages_prod():
     canary_targets = jobs["blackbox-https-canary"]["static_configs"][0]["targets"]
     for expected in (
         "https://datatalks.club/",
-        "https://courses.datatalks.club/",
         "https://relay.datatalks.club/health/",
         "https://aishippinglabs.com/ping",
         "https://ops.dtcdev.click/api/health",

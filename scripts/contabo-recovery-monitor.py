@@ -34,8 +34,6 @@ SIMULATOR = "success@simulator.amazonses.com"
 STACKS = ("pg-shared", "pg-relay")
 DATABASES = ("CMP", "AISHL", "Website", "Relay")
 PUBLIC = (
-    "https://courses.datatalks.club/",
-    "https://dev.courses.datatalks.club/",
     "https://datatalks.club/",
     "https://aishippinglabs.com/ping",
     "https://www.aishippinglabs.com/ping",

@@ -333,12 +333,12 @@ groups:
       (
         (
           histogram_quantile(0.95, sum by (service, le) (
-            rate(traefik_service_request_duration_seconds_bucket{service!~".*dev.*"}[5m])
+            rate(traefik_service_request_duration_seconds_bucket{service!~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[5m])
           )) > 2.5
         )
         and on (service)
         (
-          sum by (service) (rate(traefik_service_requests_total{service!~".*dev.*"}[10m])) >= 0.05
+          sum by (service) (rate(traefik_service_requests_total{service!~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[10m])) >= 0.05
         )
       )
       or on (service)
@@ -346,7 +346,7 @@ groups:
         max by (service) (ALERTS{alertname="A10_service_p95_slow", alertstate="firing"} == 1)
         and on (service)
         histogram_quantile(0.95, sum by (service, le) (
-          rate(traefik_service_request_duration_seconds_bucket{service!~".*dev.*"}[5m])
+          rate(traefik_service_request_duration_seconds_bucket{service!~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[5m])
         )) > 2.0
       )
     for: 10m
@@ -361,12 +361,12 @@ groups:
       (
         (
           histogram_quantile(0.95, sum by (service, le) (
-            rate(traefik_service_request_duration_seconds_bucket{service=~".*dev.*"}[5m])
+            rate(traefik_service_request_duration_seconds_bucket{service=~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[5m])
           )) > 2.5
         )
         and on (service)
         (
-          sum by (service) (rate(traefik_service_requests_total{service=~".*dev.*"}[10m])) >= 0.05
+          sum by (service) (rate(traefik_service_requests_total{service=~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[10m])) >= 0.05
         )
       )
       or on (service)
@@ -374,7 +374,7 @@ groups:
         max by (service) (ALERTS{alertname="A10_dev_service_p95_slow", alertstate="firing"} == 1)
         and on (service)
         histogram_quantile(0.95, sum by (service, le) (
-          rate(traefik_service_request_duration_seconds_bucket{service=~".*dev.*"}[5m])
+          rate(traefik_service_request_duration_seconds_bucket{service=~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[5m])
         )) > 2.0
       )
     for: 10m
@@ -395,7 +395,7 @@ groups:
   # never fires. Kept for non-Docker/file backends that do report 0;
   # F4_no_healthy_backend below closes the zero-healthy-container blind spot.
   - alert: F4_all_backends_down
-    expr: max by (host, service) (traefik_service_server_up) == 0
+    expr: max by (host, service) (traefik_service_server_up{service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}) == 0
     for: 20s
     labels:
       severity: critical
@@ -472,12 +472,11 @@ groups:
       summary: "F4 production website has zero healthy backends or sustained 5xx on {{ $labels.host }}"
       description: "Production website service (nax9/d18v) on {{ $labels.host }} either has zero healthy Docker containers (cAdvisor container_health_state==1 absent despite recent traffic) or is sustaining >0.5 5xx/s at Traefik for 1m."
   # t4280u Chunk 2 (GAP-04): generalized zero-healthy-backend detection for
-  # ALL 5 Contabo prod web apps. One leg per app: the service had Traefik
+  # Monitored Contabo prod web apps. One leg per app: the service had Traefik
   # traffic in the last 30m but cAdvisor reports zero healthy containers.
   # Hash prefixes are Coolify resource UUIDs (stable across redeploys; only
   # the -TIMESTAMP suffix rotates, and cAdvisor relabels already strip it):
   #   website nax9srpks6z7w1jgpebiuwuo / d18vjytnnuq6xyzi71ulnnhk (contabo-a)
-  #   course-platform 9gqubsq4lxubaxm27v1mtq9u (contabo-a)
   #   aisl w3mxfr6wzjnpg3hqaw3y0obq (contabo-b)
   #   relay oascx5kjeimc0ivpttag9z3q (contabo-b)
   #   slack-mod-app hrnxnzjrogoulxzotrymwjx4 (contabo-a)
@@ -502,18 +501,6 @@ groups:
         )
         unless on (host, app, drill)
         (label_replace(max by (host, service, drill) (traefik_service_server_up{service=~".*(nax9srpks6z7w1jgpebiuwuo|d18vjytnnuq6xyzi71ulnnhk).*"} == 1), "app", "website", "service", ".*"))
-        and on (host)
-        (max by (host) (up{job="cadvisor"}) == 1)
-      )
-      or
-      (
-        (
-          (label_replace(sum by (host, service, drill) (increase(traefik_router_requests_total{service=~".*9gqubsq4lxubaxm27v1mtq9u.*"}[30m])), "app", "course-platform", "service", ".*") > 0)
-          unless on (host, app, drill)
-          (label_replace(count by (host, name, drill) (container_health_state{name=~"9gqubsq4lxubaxm27v1mtq9u.*"} == 1), "app", "course-platform", "name", ".*") > 0)
-        )
-        unless on (host, app, drill)
-        (label_replace(max by (host, service, drill) (traefik_service_server_up{service=~".*9gqubsq4lxubaxm27v1mtq9u.*"} == 1), "app", "course-platform", "service", ".*"))
         and on (host)
         (max by (host) (up{job="cadvisor"}) == 1)
       )
@@ -565,7 +552,8 @@ groups:
   # t4280u Chunk 2 (GAP-04): catches Traefik @docker router disappearance
   # immediately when requests fall through to catchall@file — even if
   # cAdvisor is down. Hash-independent backstop for any current or future
-  # @docker service (including previews not listed above).
+  # @docker service (including previews not listed above). Retired CMP hosts
+  # use a separate fallback router so their 503s never enter this aggregate.
   - alert: F4_catchall_503_burst
     expr: sum by (host, drill) (rate(traefik_router_requests_total{router="catchall@file",code=~"502|503|504"}[1m])) > 0.2
     for: 1m
@@ -578,7 +566,7 @@ groups:
       summary: "F4 catchall 503 burst on {{ $labels.host }} (>0.2 rps)"
       description: "Traefik catchall@file on {{ $labels.host }} is serving >0.2 502/503/504 per second for 1m: an @docker router disappeared and unmatched traffic is failing. Check backends and recent deploys."
   - alert: F4_5xx_rate_high
-    expr: sum by (host, router) (rate(traefik_router_requests_total{code=~"502|503|504"}[1m])) > 1
+    expr: sum by (host, router) (rate(traefik_router_requests_total{service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file",code=~"502|503|504"}[1m])) > 1
     for: 1m
     keep_firing_for: 5m
     labels:
@@ -618,14 +606,14 @@ groups:
   - alert: H2_container_memory_high
     expr: |
       (
-        max by (host, name) (container_memory_working_set_bytes{name!=""})
+        max by (host, name) (container_memory_working_set_bytes{name!="",name!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*"})
         /
-        max by (host, name) (container_spec_memory_limit_bytes{name!=""})
+        max by (host, name) (container_spec_memory_limit_bytes{name!="",name!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*"})
       ) > 0.85
       and on (host, name)
-      max by (host, name) (container_spec_memory_limit_bytes{name!=""}) > 0
+      max by (host, name) (container_spec_memory_limit_bytes{name!="",name!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*"}) > 0
       and on (host, name)
-      max by (host, name) (container_spec_memory_limit_bytes{name!=""}) < 1e14
+      max by (host, name) (container_spec_memory_limit_bytes{name!="",name!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*"}) < 1e14
     for: 5m
     labels:
       severity: warning
@@ -634,7 +622,7 @@ groups:
       summary: "H2 container memory above 85% of limit: {{ $labels.name }} on {{ $labels.host }}"
       description: "Container working set stayed above 85% of its configured memory limit for 5m. Check the container before it reaches its cgroup limit."
   - alert: H2_container_oom_kill
-    expr: increase(container_oom_events_total{name!=""}[5m]) > 0
+    expr: increase(container_oom_events_total{name!="",name!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*"}[5m]) > 0
     labels:
       severity: critical
       class: H2
@@ -676,7 +664,7 @@ groups:
       summary: "H5 TLS certificate expires within 7 days: {{ $labels.instance }}"
       description: "The certificate expiry metric is within 7 days. Renew it immediately."
   - alert: H5_container_restart_burst
-    expr: changes(container_start_time_seconds{name!=""}[15m]) > 1
+    expr: changes(container_start_time_seconds{name!="",name!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*"}[15m]) > 1
     for: 2m
     labels:
       severity: warning
@@ -685,7 +673,7 @@ groups:
       summary: "H5 repeated container restarts: {{ $labels.name }} on {{ $labels.host }}"
       description: "The container start time changed more than once in 15m, indicating repeated restarts or recreates. Check Docker events and recent deploys."
   - alert: H5_container_unhealthy
-    expr: container_health_state{name!=""} == 0
+    expr: container_health_state{name!="",name!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*"} == 0
     for: 1m
     labels:
       severity: warning
