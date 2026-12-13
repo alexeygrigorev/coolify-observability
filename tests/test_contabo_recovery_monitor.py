@@ -167,3 +167,30 @@ def test_check_public_distinguishes_dns_misconfiguration_from_outage(monkeypatch
     assert failures["https://missing.example/"] == "Monitor misconfiguration: hostname does not resolve"
     assert failures["https://timeout.example/"] == "HTTPS or response timeout"
     assert failures["https://error.example/"] == "HTTP 503"
+
+
+def test_direct_smtp_fallback_sends_multipart_alternative_html(monkeypatch):
+    import subprocess
+    from email import policy
+    from email.parser import BytesParser
+
+    sent = []
+
+    def fake_command(args, data=None, timeout=45):
+        if "relay_send_alert" in " ".join(args):
+            raise subprocess.CalledProcessError(1, args)
+        sent.append((args, data))
+        return b""
+
+    monkeypatch.setattr(monitor, "command", fake_command)
+    transport = monitor.notify(
+        "[contabo-monitor] FAIL public",
+        "https://datatalks.club/: HTTP <503>\nSecond line\n\nNext paragraph.",
+    )
+    assert transport == "direct SMTP"
+    assert len(sent) == 1
+    parsed = BytesParser(policy=policy.default).parsebytes(sent[0][1])
+    assert parsed.get_content_type() == "multipart/alternative"
+    html_body = parsed.get_body(preferencelist=("html",)).get_content()
+    assert '<p><a href="https://datatalks.club/">https://datatalks.club/</a>: HTTP &lt;503&gt;<br>Second line</p>' in html_body
+    assert "<p>Next paragraph.</p>" in html_body

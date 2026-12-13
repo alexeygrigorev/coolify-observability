@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.policy import SMTP
+import html
 import io
 import json
 import os
@@ -76,6 +77,42 @@ def save_state(name, data):
     temp.replace(local_state(name))
 
 
+def _linkify_line(line):
+    url_re = re.compile(r'https?://[^\s<>"]+')
+    parts = []
+    pos = 0
+    for match in url_re.finditer(line):
+        start, end = match.span()
+        if start > pos:
+            parts.append(html.escape(line[pos:start], quote=False))
+        url = match.group(0)
+        trailing = ""
+        while url and url[-1] in ".,;:!?)":
+            if url[-1] == ")" and url.count("(") >= url.count(")"):
+                break
+            trailing = url[-1] + trailing
+            url = url[:-1]
+        if url:
+            parts.append(f'<a href="{html.escape(url, quote=True)}">{html.escape(url, quote=False)}</a>')
+        if trailing:
+            parts.append(html.escape(trailing, quote=False))
+        pos = end
+    if pos < len(line):
+        parts.append(html.escape(line[pos:], quote=False))
+    return "".join(parts)
+
+
+def plain_text_to_html(text):
+    normalized = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    if not normalized.strip():
+        return "<p></p>"
+    paragraphs = re.split(r"\n[ \t]*\n+", normalized)
+    return "\n".join(
+        "<p>" + "<br>".join(_linkify_line(line) for line in para.split("\n")) + "</p>"
+        for para in paragraphs
+    )
+
+
 def notify(subject, body):
     relay = 'source /usr/local/sbin/relay-alert-lib.sh; relay_send_alert "$1" "$2" "$3"'
     for launcher in (["bash", "-c"], ["sudo", "-n", "bash", "-c"]):
@@ -89,6 +126,7 @@ def notify(subject, body):
     message["To"] = OPS
     message["Subject"] = subject
     message.set_content(body)
+    message.add_alternative(plain_text_to_html(body), subtype="html")
     send = ["msmtp", "--account=alerts", "--", OPS]
     try:
         command(send, message.as_bytes(), timeout=20)
@@ -354,7 +392,9 @@ def smtp_probe(dry_run):
             message = EmailMessage(policy=SMTP)
             message["From"], message["To"] = SENDER, SIMULATOR
             message["Subject"] = "Alertmanager SES delivery check"
-            message.set_content("Automated check addressed only to the AWS mailbox simulator.")
+            probe_body = "Automated check addressed only to the AWS mailbox simulator."
+            message.set_content(probe_body)
+            message.add_alternative(plain_text_to_html(probe_body), subtype="html")
             if smtp.mail(SENDER)[0] != 250 or smtp.rcpt(SIMULATOR)[0] != 250 or smtp.data(message.as_bytes())[0] != 250:
                 raise ValueError("SES rejected the mailbox simulator message")
     return float(match[1])

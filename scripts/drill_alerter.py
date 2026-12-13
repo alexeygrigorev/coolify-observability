@@ -9,10 +9,12 @@ from __future__ import annotations
 
 from collections import deque
 from email.message import EmailMessage
+import html
 import http.client
 import http.server
 import json
 import os
+import re
 import smtplib
 import socket
 import threading
@@ -145,15 +147,40 @@ def edge(name, ok, now):
         PENDING.append((name, 'CLEAR' if ok else 'FIRE'))
 
 
+def plain_text_to_html(text: str) -> str:
+    normalized = (text or '').replace('\r\n', '\n').replace('\r', '\n').strip('\n')
+    if not normalized.strip():
+        return '<p></p>'
+    url_re = re.compile(r'https?://[^\s<>"]+')
+
+    def linkify(line: str) -> str:
+        parts: list[str] = []
+        pos = 0
+        for m in url_re.finditer(line):
+            if m.start() > pos:
+                parts.append(html.escape(line[pos:m.start()], quote=False))
+            url = m.group(0)
+            parts.append(f'<a href="{html.escape(url, quote=True)}">{html.escape(url, quote=False)}</a>')
+            pos = m.end()
+        if pos < len(line):
+            parts.append(html.escape(line[pos:], quote=False))
+        return ''.join(parts)
+
+    paragraphs = re.split(r'\n[ \t]*\n+', normalized)
+    return '\n'.join('<p>' + '<br>'.join(linkify(line) for line in p.split('\n')) + '</p>' for p in paragraphs)
+
+
 def flush():
     global RETRIES, SENT
     while PENDING:
         name, transition = PENDING[0]
+        body = f'{name}: {transition}'
         message = EmailMessage()
         message['From'] = 'drill-alerter@coolify-obs.local'
         message['To'] = ALERT_TO
         message['Subject'] = f'[drill] {transition} {name}'
-        message.set_content(f'{name}: {transition}')
+        message.set_content(body)
+        message.add_alternative(plain_text_to_html(body), subtype='html')
         try:
             with smtplib.SMTP(os.environ.get('SMTP_HOST', 'mailpit'),
                               int(os.environ.get('SMTP_PORT', '1025')), timeout=2) as smtp:
