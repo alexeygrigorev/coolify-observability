@@ -7,8 +7,6 @@ rules:
     targets:
       - name: relay
         url: https://relay.datatalks.club/health/
-      - name: courses
-        url: https://courses.datatalks.club/
       - name: website
         url: https://datatalks.club/
     for: 30s
