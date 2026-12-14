@@ -127,7 +127,7 @@ def test_f4_h2_and_h5_alerts_cover_the_verified_gaps():
         "F4_all_backends_down",
         "F4_5xx_rate_high",
         "F4_cpu_pressure_high",
-        "F4_host_load_high",
+        "F4_io_pressure_high",
         "H2_container_memory_high",
         "H2_container_oom_kill",
         "H5_traefik_metrics_down",
@@ -145,7 +145,13 @@ def test_f4_h2_and_h5_alerts_cover_the_verified_gaps():
     assert alerts["F4_all_backends_down"]["for"] == "20s"
     assert "traefik_router_requests_total" in alerts["F4_5xx_rate_high"]["expr"]
     assert "node_pressure_cpu_waiting_seconds_total" in alerts["F4_cpu_pressure_high"]["expr"]
-    assert "node_load1 > 16" in alerts["F4_host_load_high"]["expr"]
+    assert "F4_host_load_high" not in alerts
+    io = alerts["F4_io_pressure_high"]
+    assert io["for"] == "10m"
+    assert "node_pressure_io_stalled_seconds_total" in io["expr"]
+    assert "> 0.15" in io["expr"] and "> 0.10" in io["expr"]
+    assert 'ALERTS{alertname="F4_io_pressure_high", alertstate="firing"}' in io["expr"]
+    assert "node_pressure_cpu" not in io["expr"] and "node_load" not in io["expr"]
     assert "0.85" in alerts["H2_container_memory_high"]["expr"]
     assert "container_oom_events_total" in alerts["H2_container_oom_kill"]["expr"]
     assert "container_health_state" in alerts["H5_container_unhealthy"]["expr"]
