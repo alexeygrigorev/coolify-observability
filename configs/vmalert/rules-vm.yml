@@ -594,15 +594,25 @@ groups:
     annotations:
       summary: "F4 CPU pressure high on {{ $labels.host }}"
       description: "Linux CPU pressure has exceeded 65% for 15m (recovers below 50%). Fired continuously for 27 days at the old 30%/3m threshold; sub-threshold host pressure belongs in the daily digest, not in mail. Check worker load and healthcheck churn."
-  - alert: F4_host_load_high
-    expr: node_load1 > 16
-    for: 5m
+  # Replaces F4_host_load_high. I/O PSI full measures the fraction of wall
+  # time all non-idle tasks are stalled on I/O, comparable across core counts.
+  # F4_cpu_pressure_high separately covers runnable tasks waiting for CPU.
+  - alert: F4_io_pressure_high
+    expr: |
+      max by (host) (rate(node_pressure_io_stalled_seconds_total{job="node",host!=""}[2m])) > 0.15
+      or
+      (
+        max by (host) (rate(node_pressure_io_stalled_seconds_total{job="node",host!=""}[2m])) > 0.10
+        and on (host)
+        ALERTS{alertname="F4_io_pressure_high", alertstate="firing"} == 1
+      )
+    for: 10m
     labels:
       severity: warning
       class: F4
     annotations:
-      summary: "F4 host load high on {{ $labels.host }}"
-      description: "The 1-minute load average has exceeded 16 for 5m. Check CPU saturation and waiting tasks."
+      summary: "F4 I/O pressure high on {{ $labels.host }}"
+      description: "Over a 2m window, all non-idle tasks have been stalled on I/O for more than 15% of wall time for 10m (recovers at 10% or less). Check disk latency and I/O-heavy workloads."
   - alert: H2_container_memory_high
     expr: |
       (

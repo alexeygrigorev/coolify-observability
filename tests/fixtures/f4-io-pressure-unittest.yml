@@ -1,0 +1,43 @@
+rule_files:
+  - ../../configs/vmalert/rules-vm.yml
+
+evaluation_interval: 30s
+
+tests:
+  - interval: 30s
+    input_series:
+      # 20% full I/O stall for 12m, 12% for 6m, then 3%.
+      - series: 'node_pressure_io_stalled_seconds_total{job="node",host="io-stall"}'
+        values: '0+6x24 147.6+3.6x11 188.1+0.9x15'
+      # Elevated load with CPU pressure and 12% I/O stall sits in the
+      # recovery band. Another host firing must not put this one into alert.
+      - series: 'node_load1{job="node",host="cpu-only"}'
+        values: '27+0x52'
+      - series: 'node_pressure_cpu_waiting_seconds_total{job="node",host="cpu-only"}'
+        values: '0+22.5x52'
+      - series: 'node_pressure_io_stalled_seconds_total{job="node",host="cpu-only"}'
+        values: '0+3.6x52'
+    alert_rule_test:
+      - eval_time: 9m30s
+        groupname: obs-f4-infra-health
+        alertname: F4_io_pressure_high
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: obs-f4-infra-health
+        alertname: F4_io_pressure_high
+        exp_alerts: &firing
+          - exp_labels:
+              host: io-stall
+              severity: warning
+              class: F4
+            exp_annotations:
+              summary: "F4 I/O pressure high on io-stall"
+              description: "Over a 2m window, all non-idle tasks have been stalled on I/O for more than 15% of wall time for 10m (recovers at 10% or less). Check disk latency and I/O-heavy workloads."
+      - eval_time: 17m
+        groupname: obs-f4-infra-health
+        alertname: F4_io_pressure_high
+        exp_alerts: *firing
+      - eval_time: 21m
+        groupname: obs-f4-infra-health
+        alertname: F4_io_pressure_high
+        exp_alerts: []

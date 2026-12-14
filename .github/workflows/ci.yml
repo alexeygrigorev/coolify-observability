@@ -43,6 +43,11 @@ jobs:
       - name: Install test deps
         run: pip install -r tests/requirements.txt
 
+      - name: Test F4 I/O pressure rule with production vmalert version
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            victoriametrics/vmalert-tool:v1.115.0 unittest --files tests/fixtures/f4-io-pressure-unittest.yml
+
       - name: Run alert drill tests
         run: python -m pytest tests/ -v --tb=short
 
