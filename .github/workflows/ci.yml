@@ -48,6 +48,11 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             victoriametrics/vmalert-tool:v1.115.0 unittest --files tests/fixtures/f4-io-pressure-unittest.yml
 
+      - name: Test DB1 queries-per-request alert with production vmalert version
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            victoriametrics/vmalert-tool:v1.115.0 unittest --files tests/fixtures/db1-queries-per-request-unittest.yml
+
       - name: Run alert drill tests
         run: python -m pytest tests/ -v --tb=short
 

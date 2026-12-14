@@ -114,3 +114,39 @@ groups:
     annotations:
       summary: "UF app 5xx burst on {{ $labels.app }} ({{ $labels.host }}): {{ $value }} in 5m"
       description: "Production app {{ $labels.app }} returned {{ $value }} HTTP 5xx responses across all paths in 5m on {{ $labels.host }}. Inspect VictoriaLogs traefik_access for affected paths and tracebacks."
+
+# t4491u (2026-12-14): datatalks.club website requests and SQL statements per
+# minute, from the per-request access log (core/request_phases.py: route=...,
+# db_n=<SQL statements, all DB aliases>). Only the rolling prod web containers
+# count; worker/cron/background DB work is not in db_n. Each rule writes one
+# gauge sample per minute to VictoriaMetrics (vmalert -remoteWrite.url); the
+# ratio, per-route ratio and alert live in rules-vm.yml group obs-dtc-db-ratio.
+# Lines without route/db_n (non-Django output) are filtered out.
+- name: obs-dtc-db-ratio-record
+  type: vlogs
+  interval: 1m
+  rules:
+  - record: dtc_web_requests_per_min
+    expr: |
+      container_name:~"^(d18vjytnnuq6xyzi71ulnnhk|nax9srpks6z7w1jgpebiuwuo)-" "db_n="
+      | extract_regexp "route=\"(?P<route>[^\"]*)\".* db_n=(?P<db_n>[0-9]+) "
+      | filter route:*
+      | stats count() as dtc_web_requests_per_min
+  - record: dtc_web_db_queries_per_min
+    expr: |
+      container_name:~"^(d18vjytnnuq6xyzi71ulnnhk|nax9srpks6z7w1jgpebiuwuo)-" "db_n="
+      | extract_regexp "route=\"(?P<route>[^\"]*)\".* db_n=(?P<db_n>[0-9]+) "
+      | filter route:*
+      | stats sum(db_n) as dtc_web_db_queries_per_min
+  - record: dtc_web_route_requests_per_min
+    expr: |
+      container_name:~"^(d18vjytnnuq6xyzi71ulnnhk|nax9srpks6z7w1jgpebiuwuo)-" "db_n="
+      | extract_regexp "route=\"(?P<route>[^\"]*)\".* db_n=(?P<db_n>[0-9]+) "
+      | filter route:*
+      | stats by (route) count() as dtc_web_route_requests_per_min
+  - record: dtc_web_route_db_queries_per_min
+    expr: |
+      container_name:~"^(d18vjytnnuq6xyzi71ulnnhk|nax9srpks6z7w1jgpebiuwuo)-" "db_n="
+      | extract_regexp "route=\"(?P<route>[^\"]*)\".* db_n=(?P<db_n>[0-9]+) "
+      | filter route:*
+      | stats by (route) sum(db_n) as dtc_web_route_db_queries_per_min

@@ -713,3 +713,30 @@ groups:
     annotations:
       summary: "H5 PostgreSQL replication lag above 60s on {{ $labels.instance_name }}"
       description: "The replication lag metric remained above 60s for 5m. Check the standby and WAL receiver."
+
+# t4491u (2026-12-14): DB statements per site request for datatalks.club.
+# Inputs are the per-minute gauges recorded by rules-vl.yml group
+# obs-dtc-db-ratio-record (per-request db_n from the web access log).
+# Alert: trailing-10m ratio > 5 with at least 100 requests in the window.
+- name: obs-dtc-db-ratio
+  interval: 1m
+  rules:
+  - record: dtc_web_db_queries_per_request_10m
+    expr: sum(sum_over_time(dtc_web_db_queries_per_min[10m])) / sum(sum_over_time(dtc_web_requests_per_min[10m]))
+  - record: dtc_web_route_db_queries_per_request_15m
+    expr: |
+      sum by (route) (sum_over_time(dtc_web_route_db_queries_per_min[15m]))
+      / sum by (route) (sum_over_time(dtc_web_route_requests_per_min[15m]))
+  - record: dtc_web_route_requests_15m
+    expr: sum by (route) (sum_over_time(dtc_web_route_requests_per_min[15m]))
+  - alert: DB1_queries_per_request_high
+    expr: |
+      dtc_web_db_queries_per_request_10m > 5
+      and on () sum(sum_over_time(dtc_web_requests_per_min[10m])) >= 100
+    for: 2m
+    labels:
+      severity: critical
+      class: DB1
+    annotations:
+      summary: "DB1 datatalks.club DB queries per site request {{ $value | printf \"%.1f\" }} (>5 over 10m)"
+      description: "Per-request SQL statements divided by site requests stayed above 5 over a trailing 10m window. Per-route ratios: dtc_web_route_db_queries_per_request_15m (see docs/db-query-ratio.md). Monitoring only; background DB work is not included."

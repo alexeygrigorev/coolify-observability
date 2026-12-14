@@ -1,0 +1,32 @@
+rule_files:
+  - ../../configs/vmalert/rules-vm.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # 100 req/min; 1 query/req for 14m, 8 queries/req for 14m, then 1 again.
+      - series: 'dtc_web_requests_per_min{fleet="contabo-coolify"}'
+        values: '100x60'
+      - series: 'dtc_web_db_queries_per_min{fleet="contabo-coolify"}'
+        values: '100x14 800x14 100x32'
+    alert_rule_test:
+      - eval_time: 14m
+        groupname: obs-dtc-db-ratio
+        alertname: DB1_queries_per_request_high
+        exp_alerts: []
+      - eval_time: 25m
+        groupname: obs-dtc-db-ratio
+        alertname: DB1_queries_per_request_high
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              class: DB1
+            exp_annotations:
+              summary: "DB1 datatalks.club DB queries per site request 8.0 (>5 over 10m)"
+              description: "Per-request SQL statements divided by site requests stayed above 5 over a trailing 10m window. Per-route ratios: dtc_web_route_db_queries_per_request_15m (see docs/db-query-ratio.md). Monitoring only; background DB work is not included."
+      - eval_time: 50m
+        groupname: obs-dtc-db-ratio
+        alertname: DB1_queries_per_request_high
+        exp_alerts: []
