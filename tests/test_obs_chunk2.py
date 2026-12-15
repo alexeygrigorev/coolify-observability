@@ -229,11 +229,14 @@ def test_cadvisor_scrape_fix_and_monitoring_gap():
     assert cadvisor["scrape_interval"] == "30s"
     assert cadvisor["scrape_timeout"] == "25s"
 
-    command = " ".join(yaml.safe_load(CADVISOR_COMPOSE.read_text())["services"]["cadvisor"]["command"])
+    service = yaml.safe_load(CADVISOR_COMPOSE.read_text())["services"]["cadvisor"]
+    assert service["init"] is True
+    assert service["healthcheck"]["interval"] == "60s"
+    command = " ".join(service["command"])
     for flag in (
         "--docker_only=true",
         "--store_container_labels=false",
-        "--housekeeping_interval=15s",
+        "--housekeeping_interval=20s",
         "--max_housekeeping_interval=30s",
         "--disable_metrics=",
         "percpu",
