@@ -6,15 +6,56 @@ Lightweight observability for **Coolify on Contabo**.
 
 | Piece | Where | Notes |
 |-------|-------|-------|
-| **VictoriaMetrics** | contabo-a `.163` `:8428` | Native `promscrape` + **/vmui** (no Grafana) |
-| **VictoriaLogs** | contabo-a `.163` `:9428` | **/select/vmui** |
+| **VictoriaMetrics** | contabo-obs (WG `10.100.0.3`) `:8428` | Native `promscrape` + **/vmui** (no Grafana) |
+| **VictoriaLogs** | contabo-obs `:9428` | **/select/vmui** |
+| **Latency VM** | contabo-obs `:8429` | Low-cardinality latency store (see below) |
+| **vmalert + Alertmanager** | contabo-obs | VM/VL rules + routing via `/data/obs/docker-compose.yml` |
 | **Vector** | `.163` + `.141` | Docker logs → VL; host_metrics → VM |
 | **Exporters** | `.141` | Keep node + postgres×2; drop promtail after Vector green |
+| **blackbox + canaries** | `.163` | Probe monitors + dead-man, retained on contabo-a |
+| **Host collectors** | `.163` | cAdvisor/host scrapes retained on contabo-a |
+| **Archive cron** | `.163` | Daily S3 archive job retained on contabo-a |
 | **coolify-healthcheck** | machine-management | Dead-man complement |
 
 **Rejected for Contabo now:** OpenObserve (partial install torn down). Fallback remains documented only if VM/VL fails soak.
 
 Hard caps: VM 2Gi / VL 1Gi / Vector 128Mi / latency-VM 256Mi.
+
+## 2026-12-15 split: contabo-obs vs contabo-a
+
+The observability stack was split on **2026-12-15**. The former single-host
+layout on contabo-a `.163` now runs on a dedicated host, **contabo-obs**
+(WireGuard `10.100.0.3`). The old `contabo-ci` alias for this host is retained
+for compatibility, but the canonical name is `contabo-obs`.
+
+- **contabo-obs** (`10.100.0.3`) runs VictoriaMetrics `:8428`, the latency VM
+  `:8429`, VictoriaLogs `:9428`, and vmalert (VM + VL) and Alertmanager, all
+  defined in `/data/obs/docker-compose.yml`.
+- **contabo-a** (`.163`) retains Vector, blackbox, canaries, host collectors
+  (including cAdvisor), and the daily archive cron. It no longer hosts the
+  VM/VL/vmalert/Alertmanager services.
+
+**Do not start the original combined prod template unchanged.** The old
+`docker-compose.prod.yml` assumed VM/VL/Vector/vmalert/Alertmanager colocated
+on `.163`; starting it as-is would double-bind ports and re-create the
+pre-split topology. Apply the split layout via `/data/obs/docker-compose.yml`
+on contabo-obs and the retained exporter/canary/archive units on contabo-a.
+
+### Private systemd `obsproxy-*` socket proxies
+
+Access to the observability endpoints is mediated by explicit private systemd
+socket-activated proxies (`obsproxy-*` units). They preserve the split
+topology's reachability rules:
+
+- Retain contabo-a loopback and WireGuard data addresses as scrape/data
+  sources (Vector, blackbox, canaries, host collectors still push/scrape from
+  `.163`).
+- Retain contabo-a loopback **alerts** path (vmalert/Alertmanager traffic
+  originating on contabo-a reaches the alert stack via the proxy).
+- Expose contabo-obs loopback **dashboards** (vmui / vlui) only via the
+  proxy.
+- Expose remote contabo-a **blackbox/canary** endpoints through the proxy for
+  the contabo-obs scrape jobs.
 
 ## HTTP response time + slowness (f5d8e22b)
 
@@ -23,7 +64,7 @@ Traefik Prometheus metrics on both proxies (internal `:8082`, bound to
 machine-management `edge/install-traefik-metrics.sh`). VM scrapes over
 WireGuard (`configs/vm/prometheus.yml` `traefik` job).
 
-Latency store: `victoria-metrics-latency` on `.163` `:8429`
+Latency store: `victoria-metrics-latency` on contabo-obs `:8429`
 (`-retentionPeriod=30d`, 256Mi cap) holds low-cardinality series only
 (traefik per-service + `probe_ttfb/total`). The main VM also retains 30d with
 a 2Gi cap; cAdvisor scrapes both Contabo hosts, normalizes Coolify deploy-time
@@ -51,7 +92,7 @@ including headers and body-related fields, are discarded. Malformed proxy
 lines are dropped. Vector unit tests for the allowlist and routing are in
 `tests/vector-fable-accesslog.yaml`.
 
-One PromQL p95 per service (30d, latency VM `:8429/vmui`):
+One PromQL p95 per service (30d, latency VM `:8429/vmui` on contabo-obs):
 
 ```promql
 # AC1 one-query p95 per service (all seven: cmp, aisl, relay, website, hub, ops, dapier; 30d)
@@ -94,12 +135,30 @@ Hourly `p50,p95,p99,SampleCount` for
 See `alerts/destinations.example.yaml`. CI drill A8 asserts the single recipient via Mailpit.
 Dead-man also probes VM/VL `/health` from both Contabo hosts.
 
+## SSH tunnels via contabo-obs
+
+Typical tunnels (run from your workstation):
+
+```bash
+# VictoriaMetrics UI + API
+ssh -L 8428:127.0.0.1:8428 contabo-obs
+# Latency VM UI + API
+ssh -L 8429:127.0.0.1:8429 contabo-obs
+# VictoriaLogs UI + API
+ssh -L 9428:127.0.0.1:9428 contabo-obs
+```
+
+Then open `http://127.0.0.1:8428/vmui`, `http://127.0.0.1:8429/vmui`, or
+`http://127.0.0.1:9428/select/vmui` locally. Never expose these ports
+publicly; the SSH tunnel + `obsproxy-*` path is the supported access route.
+
 ## Layout
 
 ```
-docker-compose.prod.yml       # .163 VM+VL+Vector (project coolify-obs-victoria)
+docker-compose.prod.yml       # legacy combined template — DO NOT start unchanged (pre-split)
 docker-compose.exporters.yml  # .141 Vector
 docker-compose.postgres.yml   # .141 Postgres exporters (lgtm-pgexp)
+docker-compose.cadvisor.yml   # cAdvisor exporter (one per Contabo host)
 docker-compose.test.yml       # CI drills
 configs/vm/prometheus.yml     # scrape targets
 configs/vector/contabo-{a,b}/
@@ -108,6 +167,10 @@ biz-metrics/                  # nightly business rollup (collect-only, t1127u)
 scripts/drill_alerter.py      # thin custom layer under test
 tests/                        # A1–A8 fault-injection
 ```
+
+The split prod layout lives on the hosts: `/data/obs/docker-compose.yml` on
+contabo-obs (VM, latency VM, VL, vmalert, Alertmanager) plus the retained
+Vector/blackbox/canary/host-collector/archive units on contabo-a `.163`.
 
 ## Local drills
 
@@ -131,11 +194,15 @@ authorizes applying these reviewed changes after merge. Use
 `scripts/install-obs-alerting.sh` for timestamped config backups and apply only
 the observability services; verify targets and loaded rules before finishing.
 
-- `/data/obs/docker-compose.yml` on `.163`
+- `/data/obs/docker-compose.yml` on **contabo-obs** (`10.100.0.3`) — VM,
+  latency VM, VL, vmalert (VM + VL), Alertmanager
 - `/data/obs-exporters/docker-compose.yml` on `.141`
 - `/data/lgtm/exporters/docker-compose.postgres.yml` on `.141`; see
   [Relay exporter routing and verification](docs/postgres-exporter-relay.md)
+- contabo-a `.163` retains Vector, blackbox, canaries, host collectors and the
+  archive cron (paths unchanged from the pre-split layout)
 - Do **not** start `/data/openobserve/**` (STOPPED)
+- Do **not** start the original combined prod template unchanged
 
 ## Retention + S3 (t1031u)
 
@@ -145,7 +212,8 @@ the observability services; verify targets and loaded rules before finishing.
 | Daily archive | day-before-yesterday → gzip → `s3://…/coolify/obs/{metrics,logs}/YYYY/MM/DD/` |
 | S3 | lifecycle **14 days** on `coolify/obs/` |
 
-Cron on `.163`: `00:15` Europe/Berlin → `/usr/local/sbin/coolify-obs-archive.sh`.  
+Cron on **contabo-a `.163`** (retained post-split): `00:15` Europe/Berlin →
+`/usr/local/sbin/coolify-obs-archive.sh`.
 Details: [`docs/retention-s3.md`](docs/retention-s3.md). Installer: `scripts/install-coolify-obs-archive.sh`.
 
 ## License
