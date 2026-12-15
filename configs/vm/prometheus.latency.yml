@@ -14,6 +14,8 @@ scrape_configs:
 
   # AC1: Traefik metrics over WireGuard (internal 8082, never public).
   - job_name: traefik
+    # The primary instance keeps the 30s scrape used by alerting.
+    scrape_interval: 60s
     metrics_path: /metrics
     static_configs:
       - targets: ["10.100.0.1:8082"]
