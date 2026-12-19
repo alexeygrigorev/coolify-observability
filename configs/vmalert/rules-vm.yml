@@ -564,9 +564,11 @@ groups:
       user_facing: "true"
     annotations:
       summary: "F4 catchall 503 burst on {{ $labels.host }} (>0.2 rps)"
-      description: "Traefik catchall@file on {{ $labels.host }} is serving >0.2 502/503/504 per second for 1m: an @docker router disappeared and unmatched traffic is failing. Check backends and recent deploys."
+      description: "Traefik catchall@file on {{ $labels.host }} is serving >0.2 502/503/504 per second for 1m. Group proxy access logs by request host to identify the unmatched traffic, then check routing and recent deploys for affected domains."
+  # The dedicated contabo-b bare-origin router intentionally returns 503.
+  # Keep catchall and all application routers in the elevated 5xx alert.
   - alert: F4_5xx_rate_high
-    expr: sum by (host, router) (rate(traefik_router_requests_total{service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file",code=~"502|503|504"}[1m])) > 1
+    expr: sum by (host, router) (rate(traefik_router_requests_total{service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file",router!="contabo-b-bare-origin@file",code=~"502|503|504"}[1m])) > 1
     for: 1m
     keep_firing_for: 5m
     labels:
