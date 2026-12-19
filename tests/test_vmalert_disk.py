@@ -11,7 +11,7 @@ AM_TMPL = ROOT / "configs" / "alertmanager" / "alertmanager.yml.template"
 
 # intake AC1: warn <15% 10m, crit <8% 5m, fill-predict 24h horizon AND <40% free 30m,
 # inodes warn <10% / crit <5%; fstype guard tmpfs|overlay|squashfs|vfat|fuse.*;
-# NodeExporterAbsent for contabo-a, contabo-b, hetzner.
+# NodeExporterAbsent for contabo-ci (former contabo-a), contabo-b, hetzner, agent-hub-vm.
 REQUIRED_DISK_ALERTS = {
     "A2_disk_warn": ("warning", {"0.15", "fstype", "min by (host, device)"}),
     "A2_disk_crit": ("critical", {"0.08", "0.10", "alertstate", "min by (host, device)"}),
@@ -21,7 +21,7 @@ REQUIRED_DISK_ALERTS = {
     "A2_disk_fill_6h": ("critical", {"predict_linear", "21600", "0.15", "min by (host, device)"}),
 }
 FSTYPE_GUARD = 'fstype!~"tmpfs|overlay|squashfs|vfat|fuse.*"'
-EXPECTED_ABSENT_HOSTS = {"contabo-a", "contabo-b", "hetzner", "agent-hub-vm"}
+EXPECTED_ABSENT_HOSTS = {"contabo-ci", "contabo-b", "hetzner", "agent-hub-vm"}
 # t1885u/3bf25bda (deployed 2026-10-29, reconciled into source 2026-10-30):
 # A2_disk_crit 8%/10% hysteresis for 10m, duplicate A2_disk_pressure deleted,
 # and A2_disk_fill_6h 30m added alongside A2_disk_fill_predict's 24h horizon.
@@ -101,6 +101,23 @@ def test_duplicate_disk_pressure_removed_canary_retained():
     alerts = set(_alerts())
     assert "A2_disk_pressure" not in alerts
     assert "A2_disk_canary" in alerts
+
+
+def test_node_absent_hosts_match_node_scrape_labels():
+    # d7b6391e: an A2_node_exporter_absent host that no node target carries
+    # is absent() forever (contabo-a after its 2026-12-16 rename to contabo-ci
+    # fired every ~4h05m and never resolved). Rule hosts and node-job host
+    # labels must be the same set.
+    config = yaml.safe_load((ROOT / "configs" / "vm" / "prometheus.yml").read_text())
+    node = next(job for job in config["scrape_configs"] if job["job_name"] == "node")
+    scraped = {static["labels"]["host"] for static in node["static_configs"]}
+    ruled = {rule["labels"]["host"] for _, rule in _alerts()["A2_node_exporter_absent"]}
+    assert ruled == scraped == EXPECTED_ABSENT_HOSTS
+    for _, rule in _alerts()["A2_node_exporter_absent"]:
+        host = rule["labels"]["host"]
+        assert rule["expr"] == (
+            f'absent(up{{job="node",host="{host}"}}) or up{{job="node",host="{host}"}} == 0'
+        )
 
 
 def test_prometheus_has_hetzner_tunnel_target():

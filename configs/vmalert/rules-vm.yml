@@ -59,7 +59,7 @@ groups:
   # mounts (fstype !~ tmpfs|overlay|squashfs|vfat|fuse.* per intake).
   # DiskFreeLow warn <15% free 10m; DiskFreeCritical <8% 5m; DiskFillsIn24h
   # predict_linear 6h trend, 24h horizon AND free <40%, 30m; inodes warn <10% /
-  # crit <5%; per-host NodeExporterAbsent for contabo-a, contabo-b, hetzner.
+  # crit <5%; per-host NodeExporterAbsent for contabo-ci, contabo-b, hetzner, agent-hub-vm.
   # host/mountpoint labels propagate from the scraped series (prometheus.yml
   # sets host per target); drill=true + *_canary route dev@ only (t1493u AC3),
   # everything real routes to prod-real (alexey@ + dev@). Never mute real alerts.
@@ -133,16 +133,23 @@ groups:
       description: "Filesystem device {{ $labels.device }} on {{ $labels.host }} stayed below 5% free inodes for 10m (one series per device; real mounts only). Immediate action; routes to prod receiver."
   # t1493u AC1: per-host NodeExporterAbsent (absent or up==0) for every expected
   # node host, so a dead agent or removed target pages even when no up series exists.
+  # d7b6391e: contabo-a (.163, WG 10.100.0.1) was retired on 2026-12-16 and
+  # repurposed as contabo-ci (machine-management 96fdca46). The live node
+  # scrape was relabelled host=contabo-ci then, so the old host="contabo-a"
+  # leg stayed absent() forever and Alertmanager re-sent it every
+  # repeat_interval 4h + group_interval 5m (~4h05m) with no RESOLVED.
+  # The host label here must match the node job label in configs/vm/prometheus.yml
+  # (tests/test_vmalert_disk.py::test_node_absent_hosts_match_node_scrape_labels).
   - alert: A2_node_exporter_absent
-    expr: absent(up{job="node",host="contabo-a"}) or up{job="node",host="contabo-a"} == 0
+    expr: absent(up{job="node",host="contabo-ci"}) or up{job="node",host="contabo-ci"} == 0
     for: 5m
     labels:
       severity: warning
       class: A2
-      host: contabo-a
+      host: contabo-ci
     annotations:
-      summary: "A2 node_exporter absent/down on contabo-a"
-      description: "No up{job=node} series or up==0 for contabo-a for 5m. Host or agent down; disk/RAM guards blind on this host."
+      summary: "A2 node_exporter absent/down on contabo-ci"
+      description: "No up{job=node} series or up==0 for contabo-ci (former contabo-a, WG 10.100.0.1) for 5m. Host or agent down; disk/RAM guards blind on this host."
   - alert: A2_node_exporter_absent
     expr: absent(up{job="node",host="contabo-b"}) or up{job="node",host="contabo-b"} == 0
     for: 5m

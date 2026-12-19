@@ -310,7 +310,7 @@ def test_node_exporter_absent_all_hosts():
         for rule in group.get("rules", [])
         if rule.get("alert") == "A2_node_exporter_absent"
     }
-    assert hosts == {"contabo-a", "contabo-b", "hetzner", "agent-hub-vm"}
+    assert hosts == {"contabo-ci", "contabo-b", "hetzner", "agent-hub-vm"}
 
 
 def _inject_vl(lines):
