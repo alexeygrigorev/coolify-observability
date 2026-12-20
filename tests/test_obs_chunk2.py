@@ -152,8 +152,9 @@ def test_vm_generalized_no_healthy_backend_and_catchall():
     expr = rule["expr"]
     assert "9gqubsq4lxubaxm27v1mtq9u" not in expr
     assert "retired-cmp-unmatched@file" in rules["F4_5xx_rate_high"]["expr"]
-    assert "contabo-b-bare-origin@file" in rules["F4_5xx_rate_high"]["expr"]
-    assert "contabo-ci-2-bare-origin@file" in rules["F4_5xx_rate_high"]["expr"]
+    assert "catchall@file" in rules["F4_5xx_rate_high"]["expr"]
+    assert "contabo-b-bare-origin(-http)?@file" in rules["F4_5xx_rate_high"]["expr"]
+    assert "contabo-ci-2-bare-origin(-http)?@file" in rules["F4_5xx_rate_high"]["expr"]
     for app, hashes in APP_HASHES.items():
         assert f'"app", "{app}"' in expr, app
         for h in hashes:

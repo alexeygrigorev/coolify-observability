@@ -572,10 +572,11 @@ groups:
     annotations:
       summary: "F4 catchall 503 burst on {{ $labels.host }} (>0.2 rps)"
       description: "Traefik catchall@file on {{ $labels.host }} is serving >0.2 502/503/504 per second for 1m. Group proxy access logs by request host to separate scanner/unmatched-host noise from disappeared @docker routers."
-  # The dedicated bare-origin routers intentionally return 503.
-  # Keep catchall and all application routers in the elevated 5xx alert.
+  # The dedicated bare-origin routers and catchall@file intentionally return 503
+  # for unmatched-host / bare-IP scanner traffic (monitored at warning level by
+  # F4_catchall_503_burst). Keep all application routers in the critical 5xx alert.
   - alert: F4_5xx_rate_high
-    expr: sum by (host, router) (rate(traefik_router_requests_total{service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file",router!~"contabo-b-bare-origin@file|contabo-ci-2-bare-origin@file",code=~"502|503|504"}[1m])) > 1
+    expr: sum by (host, router) (rate(traefik_router_requests_total{service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file",router!~"catchall@file|contabo-b-bare-origin(-http)?@file|contabo-ci-2-bare-origin(-http)?@file",code=~"502|503|504"}[1m])) > 1
     for: 1m
     keep_firing_for: 5m
     labels:
