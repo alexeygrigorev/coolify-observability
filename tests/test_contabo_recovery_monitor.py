@@ -94,13 +94,16 @@ def test_dump_check_handles_upload_race_and_catches_stalled_or_stale():
     assert monitor.check_dump(None, yesterday, now) is not None
 
 
-def test_check_recovery_accepts_in_progress_cmp_upload_with_confirmed_fallback(tmp_path, monkeypatch):
+def test_check_recovery_ignores_retired_cmp_and_accepts_in_progress_upload_with_confirmed_fallback(tmp_path, monkeypatch):
     import json
 
-    now = datetime(2026, 12, 8, 1, 30, 1, tzinfo=ZoneInfo("UTC")).timestamp()
+    assert monitor.DATABASES == ("AISHL", "Website", "Relay")
+    assert "CMP" not in monitor.DATABASES
+
+    now = datetime(2026, 12, 20, 11, 0, 1, tzinfo=ZoneInfo("UTC")).timestamp()
     drill = tmp_path / ".local/state/dr-fast-pg-raise"
     drill.mkdir(parents=True)
-    sunday = datetime(2026, 12, 6, 4, 35, tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
+    sunday = datetime(2026, 12, 20, 5, 35, tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
     (drill / "last.env").write_text(f"LAST_RESULT=pass\nLAST_RUN={int(sunday)}\n")
     (drill / "last_success.env").write_text(f"LAST_SUCCESS={int(sunday)}\n")
     weekly = tmp_path / "weekly"
@@ -109,16 +112,16 @@ def test_check_recovery_accepts_in_progress_cmp_upload_with_confirmed_fallback(t
     monkeypatch.setattr(monitor, "WEEKLY", weekly)
     payload = {
         "dumps": {
-            "CMP": [now + 17, 94_597_609, 0],
-            "AISHL": [now - 24 * 3600, 12_712_510, 12_712_510],
-            "Website": [now - 24 * 3600, 76_501_762, 76_501_762],
-            "Relay": [now - 24 * 3600, 637_242_598, 637_242_598],
+            "CMP": [now - 150 * 3600, 96_201_238, 96_201_238],
+            "AISHL": [now + 17, 14_672_140, 0],
+            "Website": [now - 24 * 3600, 401_493_993, 401_493_993],
+            "Relay": [now - 24 * 3600, 1_211_120_417, 1_211_120_417],
         },
         "confirmed_dumps": {
-            "CMP": [now - 24 * 3600, 94_177_407, 94_177_407],
-            "AISHL": [now - 24 * 3600, 12_712_510, 12_712_510],
-            "Website": [now - 24 * 3600, 76_501_762, 76_501_762],
-            "Relay": [now - 24 * 3600, 637_242_598, 637_242_598],
+            "CMP": [now - 150 * 3600, 96_201_238, 96_201_238],
+            "AISHL": [now - 24 * 3600, 14_500_000, 14_500_000],
+            "Website": [now - 24 * 3600, 401_493_993, 401_493_993],
+            "Relay": [now - 24 * 3600, 1_211_120_417, 1_211_120_417],
         },
         "wal": {
             "pg-shared": [now - 60, 4000],
@@ -127,9 +130,11 @@ def test_check_recovery_accepts_in_progress_cmp_upload_with_confirmed_fallback(t
     }
     monkeypatch.setattr(monitor, "ssh", lambda *args, **kwargs: json.dumps(payload).encode())
     assert monitor.check_recovery(now) == {}
-    # Once the unconfirmed CMP upload ages past the 10m grace, recovery must alert.
+    # Once the unconfirmed AISHL upload ages past the 10m grace, recovery must alert,
+    # while retired CMP remains absent from failures.
     failures = monitor.check_recovery(now + monitor.DUMP_UPLOAD_GRACE + 60)
-    assert "dump CMP" in failures
+    assert "dump AISHL" in failures
+    assert "dump CMP" not in failures
 
 
 def test_public_targets_use_canonical_production_url():

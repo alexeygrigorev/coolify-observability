@@ -32,7 +32,7 @@ OPS = "dev@dtcdev.click"
 SENDER = "alerts@dtcdev.click"
 SIMULATOR = "success@simulator.amazonses.com"
 STACKS = ("pg-shared", "pg-relay")
-DATABASES = ("CMP", "AISHL", "Website", "Relay")
+DATABASES = ("AISHL", "Website", "Relay")
 PUBLIC = (
     "https://datatalks.club/",
     "https://aishippinglabs.com/ping",
@@ -233,7 +233,7 @@ def check_recovery(now):
         if int(attempt["LAST_RUN"]) < expected_weekly_attempt(now):
             failures["weekly drill schedule"] = "No completed attempt since Sunday's 04:30 Berlin schedule"
         if now - int(success["LAST_SUCCESS"]) > 8 * 86400:
-            failures["weekly drill age"] = "No successful four-database restore within 8 days"
+            failures["weekly drill age"] = "No successful restore drill within 8 days"
     except (OSError, KeyError, ValueError):
         failures["weekly drill state"] = "Restore drill result or success marker unavailable"
     return failures

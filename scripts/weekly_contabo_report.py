@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 BERLIN = ZoneInfo("Europe/Berlin")
 UTC = timezone.utc
 DATABASES = (
-    ("CMP", "cmp", "pg-shared"), ("AISHL", "aisl", "pg-shared"),
+    ("AISHL", "aisl", "pg-shared"),
     ("Website", "website", "pg-shared"), ("Relay", "relay", "pg-relay"),
 )
 DUMP_LIMIT = 36 * 3600
@@ -280,7 +280,7 @@ def report(now, backups, metrics, monitors, errors):
         lines.append(f"{label} · {dump_text} · {wal_text}")
     drill = Path.home() / ".local/state/dr-fast-pg-raise"
     lines.extend([
-        f"Restore drill, all four DBs · {restore_line(drill / 'last.env')}",
+        f"Restore drill · {restore_line(drill / 'last.env')}",
         f"Last successful drill · {restore_line(drill / 'last_success.env')}",
         "", "Alert episodes, last 7 days (seen / firing now / resolved)",
     ])

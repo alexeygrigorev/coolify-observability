@@ -1,6 +1,6 @@
 # Weekly Contabo Telegram report
 
-Hetzner runs `~/.local/bin/weekly-contabo-report` at 09:00 Monday, Europe/Berlin, from `/etc/cron.d/weekly-contabo-report`. The collector uses the production dump and WAL logs and verifies S3 object metadata with the existing backup IAM principal. It also reads both vmalert evaluators, VictoriaMetrics firing-series history, and host monitor logs. The restore time covers the combined four-database drill. A failed attempt shows time to failure.
+Hetzner runs `~/.local/bin/weekly-contabo-report` at 09:00 Monday, Europe/Berlin, from `/etc/cron.d/weekly-contabo-report`. The collector uses the production dump and WAL logs (AISHL, Website, Relay; CMP retired and dropped 2026-12-14) and verifies S3 object metadata with the existing backup IAM principal. It also reads both vmalert evaluators, VictoriaMetrics firing-series history, and host monitor logs. The restore time covers the combined logical restore drill. A failed attempt shows time to failure.
 
 The Dapier webhook `weekly-contabo-digest` uses the existing `alexey-dataops-assistant` Telegram connection. Dapier stores the private destination under the workflow's `private_chat_id` key and checks the chat type before dispatch. The child workflow has no registered webhook. Only an acknowledged Telegram message advances the receipt on Contabo-a. The scheduler stores the dedicated Dapier webhook bearer credential in `~/.config/weekly-contabo-report/webhook-token` with owner-only access.
 

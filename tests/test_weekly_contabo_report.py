@@ -28,11 +28,13 @@ def test_dump_and_wal_distinguish_missing_unknown_and_stale():
     now = datetime(2026, 11, 27, 22, tzinfo=weekly.BERLIN)
     result = weekly.report(now, {
         "dumps": {"CMP": [now.timestamp() - 140000, 2000, None],
+                  "Website": [now.timestamp() - 140000, 2000, None],
                   "AISHL": [now.timestamp() - 600, 1000000, 0],
                   "Relay": [now.timestamp() - 600, 1000000, 1000000]},
         "wal": {"pg-shared": [now.timestamp() - 1800, 400], "pg-relay": [now.timestamp() - 60, 10]},
     }, {}, {}, [])
-    assert "CMP · dump 38h 53m STALE, 0.0 MB, S3 unknown · WAL STALE" in result
+    assert "CMP ·" not in result
+    assert "Website · dump 38h 53m STALE, 0.0 MB, S3 unknown · WAL STALE" in result
     assert "AISHL · dump 10m, 1.0 MB, S3 missing" in result
     assert "Relay · dump 10m, 1.0 MB, S3 confirmed · WAL fresh" in result
 
@@ -75,8 +77,10 @@ def test_failed_alert_does_not_mark_it_notified(monkeypatch, tmp_path):
 def test_postgres_reports_previous_confirmed_dump_during_upload_race(tmp_path, monkeypatch):
     import os
 
-    old_dump = tmp_path / "cmp-pg-shared-20261207T0230+0100.dump.gz"
-    new_dump = tmp_path / "cmp-pg-shared-20261208T0230+0100.dump.gz"
+    retired_cmp = tmp_path / "cmp-pg-shared-20261214T0230+0100.dump.gz"
+    retired_cmp.write_bytes(b"c" * 90)
+    old_dump = tmp_path / "website-pg-shared-20261207T0230+0100.dump.gz"
+    new_dump = tmp_path / "website-pg-shared-20261208T0230+0100.dump.gz"
     old_dump.write_bytes(b"a" * 100)
     new_dump.write_bytes(b"b" * 120)
     os.utime(old_dump, (1_700_000_000, 1_700_000_000))
@@ -87,8 +91,8 @@ def test_postgres_reports_previous_confirmed_dump_during_upload_race(tmp_path, m
 
     seen_keys = []
     sizes = {
-        "coolify/postgres/pg-shared/cmp/2026/12/08/cmp-pg-shared-20261208T0230+0100.dump.gz": 0,
-        "coolify/postgres/pg-shared/cmp/2026/12/07/cmp-pg-shared-20261207T0230+0100.dump.gz": 100,
+        "coolify/postgres/pg-shared/website/2026/12/08/website-pg-shared-20261208T0230+0100.dump.gz": 0,
+        "coolify/postgres/pg-shared/website/2026/12/07/website-pg-shared-20261207T0230+0100.dump.gz": 100,
     }
 
     def fake_s3_size(bucket, key):
@@ -97,22 +101,23 @@ def test_postgres_reports_previous_confirmed_dump_during_upload_race(tmp_path, m
 
     monkeypatch.setattr(weekly, "s3_size", fake_s3_size)
     result = weekly.postgres()
-    assert result["dumps"]["CMP"] == [1_700_086_400.0, 120, 0]
-    assert result["confirmed_dumps"]["CMP"] == [1_700_000_000.0, 100, 100]
+    assert "CMP" not in result["dumps"]
+    assert result["dumps"]["Website"] == [1_700_086_400.0, 120, 0]
+    assert result["confirmed_dumps"]["Website"] == [1_700_000_000.0, 100, 100]
     assert len(seen_keys) == 2
 
     # When the newest dump is confirmed in S3, older dumps are not queried.
     seen_keys.clear()
-    sizes["coolify/postgres/pg-shared/cmp/2026/12/08/cmp-pg-shared-20261208T0230+0100.dump.gz"] = 120
+    sizes["coolify/postgres/pg-shared/website/2026/12/08/website-pg-shared-20261208T0230+0100.dump.gz"] = 120
     result = weekly.postgres()
-    assert result["dumps"]["CMP"] == [1_700_086_400.0, 120, 120]
-    assert result["confirmed_dumps"]["CMP"] == [1_700_086_400.0, 120, 120]
+    assert result["dumps"]["Website"] == [1_700_086_400.0, 120, 120]
+    assert result["confirmed_dumps"]["Website"] == [1_700_086_400.0, 120, 120]
     assert len(seen_keys) == 1
 
     # On S3 API errors (None), stop early without falling back.
     seen_keys.clear()
-    sizes["coolify/postgres/pg-shared/cmp/2026/12/08/cmp-pg-shared-20261208T0230+0100.dump.gz"] = None
+    sizes["coolify/postgres/pg-shared/website/2026/12/08/website-pg-shared-20261208T0230+0100.dump.gz"] = None
     result = weekly.postgres()
-    assert result["dumps"]["CMP"] == [1_700_086_400.0, 120, None]
-    assert "CMP" not in result["confirmed_dumps"]
+    assert result["dumps"]["Website"] == [1_700_086_400.0, 120, None]
+    assert "Website" not in result["confirmed_dumps"]
     assert len(seen_keys) == 1
