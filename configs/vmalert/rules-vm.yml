@@ -340,12 +340,12 @@ groups:
       (
         (
           histogram_quantile(0.95, sum by (service, le) (
-            rate(traefik_service_request_duration_seconds_bucket{service!~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[5m])
+            rate(traefik_service_request_duration_seconds_bucket{service!~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file|dtc-staging-private@file"}[5m])
           )) > 2.5
         )
         and on (service)
         (
-          sum by (service) (rate(traefik_service_requests_total{service!~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[10m])) >= 0.05
+          sum by (service) (rate(traefik_service_requests_total{service!~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file|dtc-staging-private@file"}[10m])) >= 0.05
         )
       )
       or on (service)
@@ -353,7 +353,7 @@ groups:
         max by (service) (ALERTS{alertname="A10_service_p95_slow", alertstate="firing"} == 1)
         and on (service)
         histogram_quantile(0.95, sum by (service, le) (
-          rate(traefik_service_request_duration_seconds_bucket{service!~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[5m])
+          rate(traefik_service_request_duration_seconds_bucket{service!~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file|dtc-staging-private@file"}[5m])
         )) > 2.0
       )
     for: 10m
@@ -361,7 +361,7 @@ groups:
       severity: critical
       class: A10
     annotations:
-      summary: "A10 service p95 response time > 2.5s for 10m (prod services, real traffic)"
+      summary: "A10 service p95 response time > 2.5s for 10m: {{ $labels.service }} (prod services, real traffic)"
       description: "Traefik per-service p95 above 2.5s sustained 10m on main VM :8428, prod-like services (name without 'dev') with rate >= 0.05 req/s over 10m (t181f4832: low-traffic trickle cannot page; dev services have a separate warning rule). Hysteresis: stays firing while p95 > 2.0s, resolves (RECOVERED) at <= 2.0s. Probe-TTFB leg (A11) is covered by coolify-healthcheck/contabo-deadman scripts (probe_ttfb_seconds, latency VM :8429 only). Mail is dev-only from alerts@dtcdev.click via the alertmanager class=A10 slowness route (repeat <=1/h, RECOVERED on clear). Drill: push a synthetic slow prod-service series to :8428 (never shape prod traffic, never mute real alerts); clear: remove the series."
   - alert: A10_dev_service_p95_slow
     expr: |
