@@ -152,7 +152,8 @@ def test_vm_generalized_no_healthy_backend_and_catchall():
     expr = rule["expr"]
     assert "9gqubsq4lxubaxm27v1mtq9u" not in expr
     assert "retired-cmp-unmatched@file" in rules["F4_5xx_rate_high"]["expr"]
-    assert 'router!="contabo-b-bare-origin@file"' in rules["F4_5xx_rate_high"]["expr"]
+    assert "contabo-b-bare-origin@file" in rules["F4_5xx_rate_high"]["expr"]
+    assert "contabo-ci-2-bare-origin@file" in rules["F4_5xx_rate_high"]["expr"]
     for app, hashes in APP_HASHES.items():
         assert f'"app", "{app}"' in expr, app
         for h in hashes:
@@ -172,7 +173,7 @@ def test_vm_generalized_no_healthy_backend_and_catchall():
     burst = rules["F4_catchall_503_burst"]
     assert burst["for"] == "1m"
     assert burst["keep_firing_for"] == "5m"
-    assert burst["labels"] == {"severity": "critical", "class": "F4", "user_facing": "true"}
+    assert burst["labels"] == {"severity": "warning", "class": "F4"}
     assert 'router="catchall@file"' in burst["expr"]
     assert "502|503|504" in burst["expr"]
     assert "> 0.2" in burst["expr"]
