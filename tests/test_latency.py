@@ -34,8 +34,6 @@ def test_a10_dev_split_and_traffic_floor():
     import yaml
 
     raw = (ROOT / "configs" / "vmalert" / "rules-vm.yml").read_text()
-    assert 'service!~".*dev.*"' in raw
-    assert 'service=~".*dev.*"' in raw
     assert ">= 0.05" in raw
     assert "traefik_service_requests_total" in raw
     assert "A10_dev_service_p95_slow" in raw
@@ -48,14 +46,15 @@ def test_a10_dev_split_and_traffic_floor():
     assert crit["labels"] == {"severity": "critical", "class": "A10"}
     assert dev["labels"] == {"severity": "warning", "class": "A10"}
     assert crit["for"] == dev["for"] == "10m"
-    # prod rule still gated on both legs: slow p95 AND traffic floor
-    assert 'service!~".*dev.*"' in crit["expr"] and ">= 0.05" in crit["expr"]
-    # dev rule never matches the critical rule's service set
-    assert 'service=~".*dev.*"' in dev["expr"] and ">= 0.05" in dev["expr"]
-    # declarative documentation mirrors the split
-    decl = (ROOT / "alerts" / "rules.yaml").read_text()
-    assert "A10_dev_service_p95_slow" in decl
-    assert 'service=~".*dev.*"' in decl
+    dev_services = '.*(dev|wodajblzizrjunwme3ossav3).*'
+    decl = yaml.safe_load((ROOT / "alerts" / "rules.yaml").read_text())
+    decl_by_name = {r["id"]: r for r in decl["rules"]}
+    for rule, operator in ((crit, "!~"), (dev, "=~")):
+        selector = f'service{operator}"{dev_services}"'
+        # Native vmalert also uses the selector in the hysteresis branch.
+        assert rule["expr"].count(selector) == 3
+        assert ">= 0.05" in rule["expr"]
+        assert decl_by_name[rule["alert"]]["expr"].count(selector) == 2
 
 
 def test_a10_semantic_unittest_fixture():
@@ -71,6 +70,7 @@ def test_a10_semantic_unittest_fixture():
         "web-prod@docker",      # slow + busy -> critical fires
         "web-sandbox@docker",   # slow + trickle -> floor blocks
         "aisl-dev-source-web@file",  # slow + busy -> warning; + trickle -> quiet
+        "http-0-wodajblzizrjunwme3ossav3-web-2567@docker",  # staging -> warning
         "web-fast@docker",      # fast + busy -> quiet
         "web-hyst@docker",      # slow -> fires -> band (2.0,2.5] stays firing -> fast resolves
     ):

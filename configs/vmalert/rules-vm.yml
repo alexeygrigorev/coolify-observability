@@ -319,7 +319,7 @@ groups:
   # are ~90-150KB uncompressed, so a slow client link stretches the Traefik
   # end-to-end duration, not the app). Split + gated:
   #   * A10_service_p95_slow (critical) — prod-like services only
-  #     (service!~".*dev.*"; live :8428 label set has no prod service matching),
+  #     (excludes dev names and the stable website-staging Coolify resource ID),
   #     AND a real-traffic floor >= 0.05 req/s over 10m (~30 req) so a handful
   #     of slow requests on a low-traffic service cannot page.
   #   * A10_dev_service_p95_slow (warning) — dev/sandbox services, same
@@ -340,12 +340,12 @@ groups:
       (
         (
           histogram_quantile(0.95, sum by (service, le) (
-            rate(traefik_service_request_duration_seconds_bucket{service!~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file|dtc-staging-private@file"}[5m])
+            rate(traefik_service_request_duration_seconds_bucket{service!~".*(dev|wodajblzizrjunwme3ossav3).*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file|dtc-staging-private@file"}[5m])
           )) > 2.5
         )
         and on (service)
         (
-          sum by (service) (rate(traefik_service_requests_total{service!~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file|dtc-staging-private@file"}[10m])) >= 0.05
+          sum by (service) (rate(traefik_service_requests_total{service!~".*(dev|wodajblzizrjunwme3ossav3).*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file|dtc-staging-private@file"}[10m])) >= 0.05
         )
       )
       or on (service)
@@ -353,7 +353,7 @@ groups:
         max by (service) (ALERTS{alertname="A10_service_p95_slow", alertstate="firing"} == 1)
         and on (service)
         histogram_quantile(0.95, sum by (service, le) (
-          rate(traefik_service_request_duration_seconds_bucket{service!~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file|dtc-staging-private@file"}[5m])
+          rate(traefik_service_request_duration_seconds_bucket{service!~".*(dev|wodajblzizrjunwme3ossav3).*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file|dtc-staging-private@file"}[5m])
         )) > 2.0
       )
     for: 10m
@@ -362,18 +362,18 @@ groups:
       class: A10
     annotations:
       summary: "A10 service p95 response time > 2.5s for 10m: {{ $labels.service }} (prod services, real traffic)"
-      description: "Traefik per-service p95 above 2.5s sustained 10m on main VM :8428, prod-like services (name without 'dev') with rate >= 0.05 req/s over 10m (t181f4832: low-traffic trickle cannot page; dev services have a separate warning rule). Hysteresis: stays firing while p95 > 2.0s, resolves (RECOVERED) at <= 2.0s. Probe-TTFB leg (A11) is covered by coolify-healthcheck/contabo-deadman scripts (probe_ttfb_seconds, latency VM :8429 only). Mail is dev-only from alerts@dtcdev.click via the alertmanager class=A10 slowness route (repeat <=1/h, RECOVERED on clear). Drill: push a synthetic slow prod-service series to :8428 (never shape prod traffic, never mute real alerts); clear: remove the series."
+      description: "Traefik per-service p95 above 2.5s sustained 10m on main VM :8428, prod-like services (excluding dev services and website-staging) with rate >= 0.05 req/s over 10m (t181f4832: low-traffic trickle cannot page; dev services have a separate warning rule). Hysteresis: stays firing while p95 > 2.0s, resolves (RECOVERED) at <= 2.0s. Probe-TTFB leg (A11) is covered by coolify-healthcheck/contabo-deadman scripts (probe_ttfb_seconds, latency VM :8429 only). Mail is dev-only from alerts@dtcdev.click via the alertmanager class=A10 slowness route (repeat <=1/h, RECOVERED on clear). Drill: push a synthetic slow prod-service series to :8428 (never shape prod traffic, never mute real alerts); clear: remove the series."
   - alert: A10_dev_service_p95_slow
     expr: |
       (
         (
           histogram_quantile(0.95, sum by (service, le) (
-            rate(traefik_service_request_duration_seconds_bucket{service=~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[5m])
+            rate(traefik_service_request_duration_seconds_bucket{service=~".*(dev|wodajblzizrjunwme3ossav3).*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[5m])
           )) > 2.5
         )
         and on (service)
         (
-          sum by (service) (rate(traefik_service_requests_total{service=~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[10m])) >= 0.05
+          sum by (service) (rate(traefik_service_requests_total{service=~".*(dev|wodajblzizrjunwme3ossav3).*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[10m])) >= 0.05
         )
       )
       or on (service)
@@ -381,7 +381,7 @@ groups:
         max by (service) (ALERTS{alertname="A10_dev_service_p95_slow", alertstate="firing"} == 1)
         and on (service)
         histogram_quantile(0.95, sum by (service, le) (
-          rate(traefik_service_request_duration_seconds_bucket{service=~".*dev.*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[5m])
+          rate(traefik_service_request_duration_seconds_bucket{service=~".*(dev|wodajblzizrjunwme3ossav3).*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[5m])
         )) > 2.0
       )
     for: 10m
@@ -390,7 +390,7 @@ groups:
       class: A10
     annotations:
       summary: "A10 dev service p95 response time > 2.5s for 10m (warning, not a page)"
-      description: "Same 2.5s/10m threshold, >= 0.05 req/s traffic floor and 2.0s recovery hysteresis as the critical rule, but for dev/sandbox services (name contains 'dev'); downgraded to warning by t181f4832 so dev trickle traffic cannot page. Still dev-only mail from alerts@dtcdev.click with RECOVERED. Resolves when p95 <= 2.0s or traffic drops below the floor."
+      description: "Same 2.5s/10m threshold, >= 0.05 req/s traffic floor and 2.0s recovery hysteresis as the critical rule, but for dev/sandbox services including website-staging; downgraded to warning by t181f4832 so dev trickle traffic cannot page. Still dev-only mail from alerts@dtcdev.click with RECOVERED. Resolves when p95 <= 2.0s or traffic drops below the floor."
 
 - name: obs-f4-infra-health
   interval: 30s

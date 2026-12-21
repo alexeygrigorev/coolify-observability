@@ -44,19 +44,20 @@ rules:
   # page (aisl-dev-source-web@file, ~0.02 req/s, one slow-client download per
   # 5m pinned p95 at the top bucket while app handling stayed <100ms):
   #   * A10_service_p95_slow (critical) = prod-like services only
-  #     (service!~".*dev.*") AND rate >= 0.05 req/s over 10m;
+  #     (excluding dev names and the website-staging Coolify resource ID)
+  #     AND rate >= 0.05 req/s over 10m;
   #   * A10_dev_service_p95_slow (warning) = dev/sandbox services, same gate.
   - id: A10_service_p95_slow
     type: promql
     expr: |
       (
         histogram_quantile(0.95, sum by (service, le) (
-          rate(traefik_service_request_duration_seconds_bucket{service!~".*dev.*"}[5m])
+          rate(traefik_service_request_duration_seconds_bucket{service!~".*(dev|wodajblzizrjunwme3ossav3).*"}[5m])
         )) > 2.5
       )
       and on (service)
       (
-        sum by (service) (rate(traefik_service_requests_total{service!~".*dev.*"}[10m])) >= 0.05
+        sum by (service) (rate(traefik_service_requests_total{service!~".*(dev|wodajblzizrjunwme3ossav3).*"}[10m])) >= 0.05
       )
     for: 10m
     severity: critical
@@ -69,12 +70,12 @@ rules:
     expr: |
       (
         histogram_quantile(0.95, sum by (service, le) (
-          rate(traefik_service_request_duration_seconds_bucket{service=~".*dev.*"}[5m])
+          rate(traefik_service_request_duration_seconds_bucket{service=~".*(dev|wodajblzizrjunwme3ossav3).*"}[5m])
         )) > 2.5
       )
       and on (service)
       (
-        sum by (service) (rate(traefik_service_requests_total{service=~".*dev.*"}[10m])) >= 0.05
+        sum by (service) (rate(traefik_service_requests_total{service=~".*(dev|wodajblzizrjunwme3ossav3).*"}[10m])) >= 0.05
       )
     for: 10m
     severity: warning

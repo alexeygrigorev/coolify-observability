@@ -58,6 +58,11 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             victoriametrics/vmalert-tool:v1.115.0 unittest --files tests/fixtures/h5-container-restart-burst-unittest.yml
 
+      - name: Test A10 per-service latency rules with production vmalert version
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            victoriametrics/vmalert-tool:v1.115.0 unittest --files tests/fixtures/a10-unittest.yml
+
       - name: Run alert drill tests
         run: python -m pytest tests/ -v --tb=short
 
