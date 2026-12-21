@@ -1,0 +1,29 @@
+rule_files:
+  - ../../configs/vmalert/rules-vm.yml
+
+evaluation_interval: 30s
+
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'container_start_time_seconds{host="contabo-b",name="backup-restore-test"}'
+        values: '100 130 160+0x9'
+      - series: 'container_start_time_seconds{host="contabo-b",name="backup-restore-test-api"}'
+        values: '100 130 160+0x9'
+    alert_rule_test:
+      - eval_time: 1m30s
+        groupname: obs-h5-host-health
+        alertname: H5_container_restart_burst
+        exp_alerts: []
+      - eval_time: 4m
+        groupname: obs-h5-host-health
+        alertname: H5_container_restart_burst
+        exp_alerts:
+          - exp_labels:
+              host: contabo-b
+              name: backup-restore-test-api
+              severity: warning
+              class: H5
+            exp_annotations:
+              summary: "H5 repeated container restarts: backup-restore-test-api on contabo-b"
+              description: "The container start time changed more than once in 15m, indicating repeated restarts or recreates. Check Docker events and recent deploys."

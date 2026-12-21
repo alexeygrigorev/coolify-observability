@@ -683,8 +683,9 @@ groups:
     annotations:
       summary: "H5 TLS certificate expires within 7 days: {{ $labels.instance }}"
       description: "The certificate expiry metric is within 7 days. Renew it immediately."
+  # Backup restore drills deliberately recreate this temporary PostgreSQL container.
   - alert: H5_container_restart_burst
-    expr: changes(container_start_time_seconds{name!="",name!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*"}[15m]) > 1
+    expr: changes(container_start_time_seconds{name!="",name!="backup-restore-test",name!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*"}[15m]) > 1
     for: 2m
     labels:
       severity: warning

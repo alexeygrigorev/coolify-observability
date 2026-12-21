@@ -53,6 +53,11 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             victoriametrics/vmalert-tool:v1.115.0 unittest --files tests/fixtures/db1-queries-per-request-unittest.yml
 
+      - name: Test H5 container restart burst rule with production vmalert version
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            victoriametrics/vmalert-tool:v1.115.0 unittest --files tests/fixtures/h5-container-restart-burst-unittest.yml
+
       - name: Run alert drill tests
         run: python -m pytest tests/ -v --tb=short
 
