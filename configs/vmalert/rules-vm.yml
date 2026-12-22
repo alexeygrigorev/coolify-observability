@@ -560,18 +560,20 @@ groups:
   # when requests fall through to catchall@file — even if cAdvisor is down.
   # External IP / scanner bursts also hit catchall@file (Traefik metrics lack
   # RequestHost), so keep this at warning/dev-only rather than paging as a prod
-  # outage; real backend outages still page via F4_prod_service_no_healthy_backend,
+  # outage. Threshold is 3 rps: the 2026-12-22 03:42Z single-IP scan of the bare
+  # coolify.<ip>.sslip.io host on contabo-ci-2 (~2 rps) tripped the old 0.2 rps;
+  # real backend outages still page via F4_prod_service_no_healthy_backend,
   # F4_5xx_rate_high, and A1_https_down.
   - alert: F4_catchall_503_burst
-    expr: sum by (host, drill) (rate(traefik_router_requests_total{router="catchall@file",code=~"502|503|504"}[1m])) > 0.2
+    expr: sum by (host, drill) (rate(traefik_router_requests_total{router="catchall@file",code=~"502|503|504"}[1m])) > 3
     for: 1m
     keep_firing_for: 5m
     labels:
       severity: warning
       class: F4
     annotations:
-      summary: "F4 catchall 503 burst on {{ $labels.host }} (>0.2 rps)"
-      description: "Traefik catchall@file on {{ $labels.host }} is serving >0.2 502/503/504 per second for 1m. Group proxy access logs by request host to separate scanner/unmatched-host noise from disappeared @docker routers."
+      summary: "F4 catchall 503 burst on {{ $labels.host }} (>3 rps)"
+      description: "Traefik catchall@file on {{ $labels.host }} is serving >3 502/503/504 per second for 1m. Group proxy access logs by request host to separate scanner/unmatched-host noise from disappeared @docker routers."
   # The dedicated bare-origin routers and catchall@file intentionally return 503
   # for unmatched-host / bare-IP scanner traffic (monitored at warning level by
   # F4_catchall_503_burst). Keep all application routers in the critical 5xx alert.

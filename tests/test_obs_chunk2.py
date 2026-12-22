@@ -177,7 +177,7 @@ def test_vm_generalized_no_healthy_backend_and_catchall():
     assert burst["labels"] == {"severity": "warning", "class": "F4"}
     assert 'router="catchall@file"' in burst["expr"]
     assert "502|503|504" in burst["expr"]
-    assert "> 0.2" in burst["expr"]
+    assert "> 3" in burst["expr"]
 
 
 @unit
@@ -481,11 +481,11 @@ def test_docker_drill_f4_prod_service_and_catchall(drill_stack):
         timeout=20,
     )
 
-    # Catchall burst at 0.25 rps 503s must fire; stopping clears it.
+    # Catchall burst at ~4 rps 503s must fire; stopping clears it.
     now_ms = int(time.time() * 1000)
     series = "".join(
         f'traefik_router_requests_total{{host="drill-host",router="catchall@file",'
-        f'code="503",drill="true"}} {i} {now_ms - 60000 + i * 4000}\n'
+        f'code="503",drill="true"}} {i} {now_ms - 60000 + i * 250}\n'
         for i in range(1, 16)
     )
     _push_vm(series)
