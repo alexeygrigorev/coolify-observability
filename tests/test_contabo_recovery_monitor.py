@@ -97,7 +97,7 @@ def test_dump_check_handles_upload_race_and_catches_stalled_or_stale():
 def test_check_recovery_ignores_retired_cmp_and_accepts_in_progress_upload_with_confirmed_fallback(tmp_path, monkeypatch):
     import json
 
-    assert monitor.DATABASES == ("AISHL", "Website", "Relay")
+    assert monitor.DATABASES == ("AISHL", "Relay")
     assert "CMP" not in monitor.DATABASES
 
     now = datetime(2026, 12, 20, 11, 0, 1, tzinfo=ZoneInfo("UTC")).timestamp()

@@ -21,7 +21,8 @@ BERLIN = ZoneInfo("Europe/Berlin")
 UTC = timezone.utc
 DATABASES = (
     ("AISHL", "aisl", "pg-shared"),
-    ("Website", "website", "pg-shared"), ("Relay", "relay", "pg-relay"),
+    ("Website", "website", "pg-website"),
+    ("Relay", "relay", "pg-relay"),
 )
 DUMP_LIMIT = 36 * 3600
 WAL_LIMIT = 20 * 60
@@ -105,6 +106,8 @@ def postgres():
     bucket, prefix, directory = conf
     result = {"dumps": {}, "confirmed_dumps": {}, "wal": {}}
     for label, db, stack in DATABASES:
+        if stack == "pg-website":
+            continue
         entries = []
         for file in Path(directory).glob(f"{db}-{stack}-*.dump.gz"):
             if not re.fullmatch(r".+-\d{8}T\d{4}[+-]\d{4}\.dump\.gz", file.name):
@@ -256,9 +259,32 @@ def restore_line(path):
         return "unavailable"
 
 
+def website_backup_line(now, backup):
+    def artifact(kind, max_age=None):
+        entry = backup.get(kind, {})
+        state = entry.get("state")
+        if state == "missing":
+            return f"{kind} missing in S3"
+        if state != "confirmed":
+            return f"{kind} unavailable, S3 unknown"
+        elapsed = now.timestamp() - entry["timestamp"]
+        stale = " STALE" if max_age is not None and elapsed > max_age else ""
+        return f"{kind} {age(elapsed)}{stale}, {entry['bytes'] / 1e6:.1f} MB, S3 confirmed"
+
+    wal = backup.get("wal", {})
+    wal_text = "WAL unknown"
+    if wal.get("state") == "confirmed":
+        elapsed = now.timestamp() - wal["timestamp"]
+        wal_text = f"WAL {'STALE' if elapsed > WAL_LIMIT else 'fresh'}, {age(elapsed)}"
+    return f"Website · {artifact('dump', 26 * 3600)} · {artifact('base')} · {wal_text}"
+
+
 def report(now, backups, metrics, monitors, errors):
     lines = [f"Contabo weekly status · {now:%d %b %Y}", "", "Production backups"]
     for label, _, stack in DATABASES:
+        if label == "Website":
+            lines.append(website_backup_line(now, backups.get("website", {})))
+            continue
         dump = backups.get("dumps", {}).get(label)
         if dump:
             mtime, size, remote_size = dump
@@ -385,6 +411,12 @@ def main():
     except (subprocess.SubprocessError, ValueError):
         backups = {}
         errors.append("PostgreSQL/S3")
+    try:
+        backups["website"] = json.loads(ssh(
+            "contabo-c", "sudo -n /usr/local/sbin/website-backup-s3", timeout=50,
+        ))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        errors.append("Website S3 probe")
     try:
         metrics = vm_alerts(start)
     except (subprocess.SubprocessError, ValueError, KeyError):

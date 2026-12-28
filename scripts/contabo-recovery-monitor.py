@@ -32,7 +32,8 @@ OPS = "dev@dtcdev.click"
 SENDER = "alerts@dtcdev.click"
 SIMULATOR = "success@simulator.amazonses.com"
 STACKS = ("pg-shared", "pg-relay")
-DATABASES = ("AISHL", "Website", "Relay")
+# The live Website dump uses the incident-gated S3 check on contabo-c.
+DATABASES = ("AISHL", "Relay")
 PUBLIC = (
     "https://datatalks.club/",
     "https://aishippinglabs.com/ping",

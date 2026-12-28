@@ -5,11 +5,13 @@ The monitor runs as the operator from `/etc/cron.d/contabo-recovery-monitor` on 
 | Mode | Schedule (Europe/Berlin) | Verification |
 |---|---|---|
 | public | Every 2 minutes | Reaches the four active public HTTPS routes from Hetzner. Alerts after two failed polls. |
-| recovery | Every 15 minutes | Checks all three active production dump sizes and freshness against S3 (AISHL, Website, Relay; CMP retired and dropped 2026-12-14, allowing a 10-minute upload grace when a fresh confirmed local/S3 dump under 36 hours exists), both WAL upload tips, and the weekly logical restore outcome. Reports a missed Sunday run after a two-hour grace. |
+| recovery | Every 15 minutes | Checks AISHL and Relay dump sizes and freshness against S3 (allowing a 10-minute upload grace when a fresh confirmed local/S3 dump under 36 hours exists), both WAL upload tips, and the weekly logical restore outcome. Reports a missed Sunday run after a two-hour grace. |
 | smtp | Hourly at :23 | Checks Alertmanager readiness, reload, receiver routing and new email errors. Sends only to the AWS mailbox simulator to validate SMTP acceptance of DATA. Probes the ops envelope and resets it before sending any content to ops. |
 | archive | Daily at 07:42 | Checks current S3 physical base artifacts and WAL key continuity on both stacks from the base anchor. |
 | pitr | Tuesday at 03:15 | Uses the current Storagebox physical copies to replay each stack, in turn, through the first normal WAL rollover. Checks free scratch space before starting. |
 | watch | Every 5 minutes on Contabo-a | Alerts if the Hetzner checks stop producing heartbeats. Its schedule is `/etc/cron.d/contabo-recovery-monitor-watch`. |
+
+The live Website dump is monitored by the incident-gated Coolify healthcheck on contabo-c.
 
 The checker is installed as `~/.local/bin/contabo-recovery-monitor` on each host. Use `contabo-recovery-monitor MODE --dry-run` to report check outcomes without paging or updating state. In SMTP mode, dry-run stops before DATA. PITR dry-run still runs an isolated recovery against the mirror. No change to Route 53 is required to run the public probes.
 
