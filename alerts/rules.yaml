@@ -47,6 +47,10 @@ rules:
   #     (excluding dev names and the website-staging Coolify resource ID)
   #     AND rate >= 0.05 req/s over 10m;
   #   * A10_dev_service_p95_slow (warning) = dev/sandbox services, same gate.
+  # 9d5b3978 (2026-12-30, faq-assistant@file): the deployed native hysteresis
+  # branch now carries the same >= 0.05 req/s floor as the fire leg, so a
+  # fired alert resolves when traffic drops below the floor instead of
+  # staying firing on trickle traffic with p95 > 2.0s.
   - id: A10_service_p95_slow
     type: promql
     expr: |
@@ -61,7 +65,10 @@ rules:
       )
     for: 10m
     severity: critical
-    recover_expr: histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) < 2.0
+    recover_expr: |
+      (histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) < 2.0)
+      or on (service)
+      (sum by (service) (rate(traefik_service_requests_total{service!~".*(dev|wodajblzizrjunwme3ossav3).*"}[10m])) < 0.05)
     notify_to: dev@dtcdev.click
     notify_from: alerts@dtcdev.click
     repeat_min: 60

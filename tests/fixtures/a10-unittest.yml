@@ -40,7 +40,7 @@ tests:
               class: A10
             exp_annotations:
               summary: "A10 service p95 response time > 2.5s for 10m: web-prod@docker (prod services, real traffic)"
-              description: "Traefik per-service p95 above 2.5s sustained 10m on main VM :8428, prod-like services (excluding dev services and website-staging) with rate >= 0.05 req/s over 10m (t181f4832: low-traffic trickle cannot page; dev services have a separate warning rule). Hysteresis: stays firing while p95 > 2.0s, resolves (RECOVERED) at <= 2.0s. Probe-TTFB leg (A11) is covered by coolify-healthcheck/contabo-deadman scripts (probe_ttfb_seconds, latency VM :8429 only). Mail is dev-only from alerts@dtcdev.click via the alertmanager class=A10 slowness route (repeat <=1/h, RECOVERED on clear). Drill: push a synthetic slow prod-service series to :8428 (never shape prod traffic, never mute real alerts); clear: remove the series."
+              description: "Traefik per-service p95 above 2.5s sustained 10m on main VM :8428, prod-like services (excluding dev services and website-staging) with rate >= 0.05 req/s over 10m (t181f4832: low-traffic trickle cannot page; dev services have a separate warning rule). Hysteresis: stays firing while p95 > 2.0s at >= 0.05 req/s, resolves (RECOVERED) at <= 2.0s or when traffic drops below the floor. Probe-TTFB leg (A11) is covered by coolify-healthcheck/contabo-deadman scripts (probe_ttfb_seconds, latency VM :8429 only). Mail is dev-only from alerts@dtcdev.click via the alertmanager class=A10 slowness route (repeat <=1/h, RECOVERED on clear). Drill: push a synthetic slow prod-service series to :8428 (never shape prod traffic, never mute real alerts); clear: remove the series."
       - eval_time: 20m
         groupname: obs-a10-slowness
         alertname: A10_dev_service_p95_slow
@@ -188,7 +188,7 @@ tests:
               class: A10
             exp_annotations:
               summary: "A10 service p95 response time > 2.5s for 10m: web-hyst@docker (prod services, real traffic)"
-              description: "Traefik per-service p95 above 2.5s sustained 10m on main VM :8428, prod-like services (excluding dev services and website-staging) with rate >= 0.05 req/s over 10m (t181f4832: low-traffic trickle cannot page; dev services have a separate warning rule). Hysteresis: stays firing while p95 > 2.0s, resolves (RECOVERED) at <= 2.0s. Probe-TTFB leg (A11) is covered by coolify-healthcheck/contabo-deadman scripts (probe_ttfb_seconds, latency VM :8429 only). Mail is dev-only from alerts@dtcdev.click via the alertmanager class=A10 slowness route (repeat <=1/h, RECOVERED on clear). Drill: push a synthetic slow prod-service series to :8428 (never shape prod traffic, never mute real alerts); clear: remove the series."
+              description: "Traefik per-service p95 above 2.5s sustained 10m on main VM :8428, prod-like services (excluding dev services and website-staging) with rate >= 0.05 req/s over 10m (t181f4832: low-traffic trickle cannot page; dev services have a separate warning rule). Hysteresis: stays firing while p95 > 2.0s at >= 0.05 req/s, resolves (RECOVERED) at <= 2.0s or when traffic drops below the floor. Probe-TTFB leg (A11) is covered by coolify-healthcheck/contabo-deadman scripts (probe_ttfb_seconds, latency VM :8429 only). Mail is dev-only from alerts@dtcdev.click via the alertmanager class=A10 slowness route (repeat <=1/h, RECOVERED on clear). Drill: push a synthetic slow prod-service series to :8428 (never shape prod traffic, never mute real alerts); clear: remove the series."
       # Phase B: p95 ~2.15s (recovery band) -> must STILL be firing (hysteresis).
       - eval_time: 20m
         groupname: obs-a10-slowness
@@ -200,9 +200,49 @@ tests:
               class: A10
             exp_annotations:
               summary: "A10 service p95 response time > 2.5s for 10m: web-hyst@docker (prod services, real traffic)"
-              description: "Traefik per-service p95 above 2.5s sustained 10m on main VM :8428, prod-like services (excluding dev services and website-staging) with rate >= 0.05 req/s over 10m (t181f4832: low-traffic trickle cannot page; dev services have a separate warning rule). Hysteresis: stays firing while p95 > 2.0s, resolves (RECOVERED) at <= 2.0s. Probe-TTFB leg (A11) is covered by coolify-healthcheck/contabo-deadman scripts (probe_ttfb_seconds, latency VM :8429 only). Mail is dev-only from alerts@dtcdev.click via the alertmanager class=A10 slowness route (repeat <=1/h, RECOVERED on clear). Drill: push a synthetic slow prod-service series to :8428 (never shape prod traffic, never mute real alerts); clear: remove the series."
+              description: "Traefik per-service p95 above 2.5s sustained 10m on main VM :8428, prod-like services (excluding dev services and website-staging) with rate >= 0.05 req/s over 10m (t181f4832: low-traffic trickle cannot page; dev services have a separate warning rule). Hysteresis: stays firing while p95 > 2.0s at >= 0.05 req/s, resolves (RECOVERED) at <= 2.0s or when traffic drops below the floor. Probe-TTFB leg (A11) is covered by coolify-healthcheck/contabo-deadman scripts (probe_ttfb_seconds, latency VM :8429 only). Mail is dev-only from alerts@dtcdev.click via the alertmanager class=A10 slowness route (repeat <=1/h, RECOVERED on clear). Drill: push a synthetic slow prod-service series to :8428 (never shape prod traffic, never mute real alerts); clear: remove the series."
       # Phase C: p95 ~0.095s (< 2.0 recovery) -> resolved.
       - eval_time: 35m
+        groupname: obs-a10-slowness
+        alertname: A10_service_p95_slow
+        exp_alerts: []
+
+  # Case 7 (9d5b3978, faq-assistant@file go-live 2026-12-30): hysteresis must
+  # resolve when traffic drops below the floor, even though the trickle p95
+  # stays > 2.5s. Before the fix the hysteresis branch had no floor, so one
+  # slow request per minute kept the alert firing forever.
+  # Phase A ticks 0..30  (0..15m):     busy slow (6/30s) -> p95 ~4.81s, fires.
+  # Phase B ticks 31..61 (15.5m..31m): trickle slow (0.3/30s = 0.01 req/s),
+  #   p95 stays ~4.81s but rate[10m] falls below 0.05 once Phase A ages out.
+  - interval: 30s
+    input_series:
+      - series: 'traefik_service_requests_total{service="web-hyst-floor@docker",instance="10.100.0.1:8082"}'
+        values: '0+6x30 180+0.3x31'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="web-hyst-floor@docker",instance="10.100.0.1:8082",le="0.1"}'
+        values: '0+0x61'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="web-hyst-floor@docker",instance="10.100.0.1:8082",le="0.3"}'
+        values: '0+0x61'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="web-hyst-floor@docker",instance="10.100.0.1:8082",le="1.2"}'
+        values: '0+0x61'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="web-hyst-floor@docker",instance="10.100.0.1:8082",le="5"}'
+        values: '0+6x30 180+0.3x31'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="web-hyst-floor@docker",instance="10.100.0.1:8082",le="+Inf"}'
+        values: '0+6x30 180+0.3x31'
+    alert_rule_test:
+      # Phase A/B overlap: busy samples still inside rate[10m] -> firing.
+      - eval_time: 20m
+        groupname: obs-a10-slowness
+        alertname: A10_service_p95_slow
+        exp_alerts:
+          - exp_labels:
+              service: web-hyst-floor@docker
+              severity: critical
+              class: A10
+            exp_annotations:
+              summary: "A10 service p95 response time > 2.5s for 10m: web-hyst-floor@docker (prod services, real traffic)"
+              description: "Traefik per-service p95 above 2.5s sustained 10m on main VM :8428, prod-like services (excluding dev services and website-staging) with rate >= 0.05 req/s over 10m (t181f4832: low-traffic trickle cannot page; dev services have a separate warning rule). Hysteresis: stays firing while p95 > 2.0s at >= 0.05 req/s, resolves (RECOVERED) at <= 2.0s or when traffic drops below the floor. Probe-TTFB leg (A11) is covered by coolify-healthcheck/contabo-deadman scripts (probe_ttfb_seconds, latency VM :8429 only). Mail is dev-only from alerts@dtcdev.click via the alertmanager class=A10 slowness route (repeat <=1/h, RECOVERED on clear). Drill: push a synthetic slow prod-service series to :8428 (never shape prod traffic, never mute real alerts); clear: remove the series."
+      # Phase B only: trickle slow, p95 still > 2.5s, rate[10m] < 0.05 -> resolved.
+      - eval_time: 30m
         groupname: obs-a10-slowness
         alertname: A10_service_p95_slow
         exp_alerts: []

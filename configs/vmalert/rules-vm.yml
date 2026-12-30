@@ -333,6 +333,13 @@ groups:
   # series), so flapping around 2.5s cannot thrash FAIL/RECOVERED mail — it
   # resolves only when p95 falls <= 2.0s (or traffic dies: rate() then has no
   # buckets, the quantile goes empty and the hysteresis branch drops out).
+  # 9d5b3978 (2026-12-30, faq-assistant@file go-live): the hysteresis branch
+  # dropped the >= 0.05 req/s floor the fire leg requires, so after the
+  # go-live burst aged out of the 10m window the alert stayed FIRING on
+  # trickle traffic alone (one slow monitor /ready per minute kept the 5m
+  # quantile > 2.0s forever). Both hysteresis branches now carry the same
+  # floor as their fire leg: the alert resolves when traffic drops below
+  # 0.05 req/s even if the trickle p95 stays > 2.0s.
   # Mail routes to dev@dtcdev.click ONLY from alerts@dtcdev.click via the
   # alertmanager `class="A10"` route -> slowness-dev receiver (never prod-real).
   - alert: A10_service_p95_slow
@@ -350,11 +357,17 @@ groups:
       )
       or on (service)
       (
-        max by (service) (ALERTS{alertname="A10_service_p95_slow", alertstate="firing"} == 1)
+        (
+          max by (service) (ALERTS{alertname="A10_service_p95_slow", alertstate="firing"} == 1)
+          and on (service)
+          histogram_quantile(0.95, sum by (service, le) (
+            rate(traefik_service_request_duration_seconds_bucket{service!~".*(dev|wodajblzizrjunwme3ossav3).*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file|dtc-staging-private@file"}[5m])
+          )) > 2.0
+        )
         and on (service)
-        histogram_quantile(0.95, sum by (service, le) (
-          rate(traefik_service_request_duration_seconds_bucket{service!~".*(dev|wodajblzizrjunwme3ossav3).*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file|dtc-staging-private@file"}[5m])
-        )) > 2.0
+        (
+          sum by (service) (rate(traefik_service_requests_total{service!~".*(dev|wodajblzizrjunwme3ossav3).*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file|dtc-staging-private@file"}[10m])) >= 0.05
+        )
       )
     for: 10m
     labels:
@@ -362,7 +375,7 @@ groups:
       class: A10
     annotations:
       summary: "A10 service p95 response time > 2.5s for 10m: {{ $labels.service }} (prod services, real traffic)"
-      description: "Traefik per-service p95 above 2.5s sustained 10m on main VM :8428, prod-like services (excluding dev services and website-staging) with rate >= 0.05 req/s over 10m (t181f4832: low-traffic trickle cannot page; dev services have a separate warning rule). Hysteresis: stays firing while p95 > 2.0s, resolves (RECOVERED) at <= 2.0s. Probe-TTFB leg (A11) is covered by coolify-healthcheck/contabo-deadman scripts (probe_ttfb_seconds, latency VM :8429 only). Mail is dev-only from alerts@dtcdev.click via the alertmanager class=A10 slowness route (repeat <=1/h, RECOVERED on clear). Drill: push a synthetic slow prod-service series to :8428 (never shape prod traffic, never mute real alerts); clear: remove the series."
+      description: "Traefik per-service p95 above 2.5s sustained 10m on main VM :8428, prod-like services (excluding dev services and website-staging) with rate >= 0.05 req/s over 10m (t181f4832: low-traffic trickle cannot page; dev services have a separate warning rule). Hysteresis: stays firing while p95 > 2.0s at >= 0.05 req/s, resolves (RECOVERED) at <= 2.0s or when traffic drops below the floor. Probe-TTFB leg (A11) is covered by coolify-healthcheck/contabo-deadman scripts (probe_ttfb_seconds, latency VM :8429 only). Mail is dev-only from alerts@dtcdev.click via the alertmanager class=A10 slowness route (repeat <=1/h, RECOVERED on clear). Drill: push a synthetic slow prod-service series to :8428 (never shape prod traffic, never mute real alerts); clear: remove the series."
   - alert: A10_dev_service_p95_slow
     expr: |
       (
@@ -378,11 +391,17 @@ groups:
       )
       or on (service)
       (
-        max by (service) (ALERTS{alertname="A10_dev_service_p95_slow", alertstate="firing"} == 1)
+        (
+          max by (service) (ALERTS{alertname="A10_dev_service_p95_slow", alertstate="firing"} == 1)
+          and on (service)
+          histogram_quantile(0.95, sum by (service, le) (
+            rate(traefik_service_request_duration_seconds_bucket{service=~".*(dev|wodajblzizrjunwme3ossav3).*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[5m])
+          )) > 2.0
+        )
         and on (service)
-        histogram_quantile(0.95, sum by (service, le) (
-          rate(traefik_service_request_duration_seconds_bucket{service=~".*(dev|wodajblzizrjunwme3ossav3).*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[5m])
-        )) > 2.0
+        (
+          sum by (service) (rate(traefik_service_requests_total{service=~".*(dev|wodajblzizrjunwme3ossav3).*",service!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|retired-cmp-unmatched@file"}[10m])) >= 0.05
+        )
       )
     for: 10m
     labels:

@@ -51,9 +51,14 @@ def test_a10_dev_split_and_traffic_floor():
     decl_by_name = {r["id"]: r for r in decl["rules"]}
     for rule, operator in ((crit, "!~"), (dev, "=~")):
         selector = f'service{operator}"{dev_services}"'
-        # Native vmalert also uses the selector in the hysteresis branch.
-        assert rule["expr"].count(selector) == 3
-        assert ">= 0.05" in rule["expr"]
+        # Native vmalert also uses the selector in the hysteresis branch:
+        # fire p95 + fire rate + hysteresis p95 + hysteresis rate.
+        # 9d5b3978: the hysteresis branch must carry the same traffic floor
+        # as the fire leg, or a fired alert stays firing on trickle traffic.
+        assert rule["expr"].count(selector) == 4
+        assert rule["expr"].count(">= 0.05") == 2
+        hysteresis = rule["expr"].split("or on (service)", 1)[1]
+        assert ">= 0.05" in hysteresis
         assert decl_by_name[rule["alert"]]["expr"].count(selector) == 2
 
 
@@ -73,6 +78,7 @@ def test_a10_semantic_unittest_fixture():
         "http-0-wodajblzizrjunwme3ossav3-web-2567@docker",  # staging -> warning
         "web-fast@docker",      # fast + busy -> quiet
         "web-hyst@docker",      # slow -> fires -> band (2.0,2.5] stays firing -> fast resolves
+        "web-hyst-floor@docker",  # slow -> fires -> trickle slow resolves (9d5b3978)
     ):
         assert service in ftext
     assert "groupname: obs-a10-slowness" in ftext
