@@ -9,12 +9,13 @@ scrape_configs:
   - job_name: victoria-metrics
     static_configs:
       - targets: ["127.0.0.1:8428"]
-        labels: { host: contabo-a }
+        labels: { host: contabo-obs }
 
   - job_name: victoria-logs
     static_configs:
-      - targets: ["10.100.0.1:9428"]
-        labels: { host: contabo-a }
+      # Use the local listener so the store check does not traverse contabo-a.
+      - targets: ["127.0.0.1:9428"]
+        labels: { host: contabo-obs }
 
   - job_name: node
     static_configs:
