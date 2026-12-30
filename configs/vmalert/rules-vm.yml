@@ -755,3 +755,34 @@ groups:
     annotations:
       summary: "DB1 datatalks.club DB queries per site request {{ $value | printf \"%.1f\" }} (>5 over 10m)"
       description: "Per-request SQL statements divided by site requests stayed above 5 over a trailing 10m window. Per-route ratios: dtc_web_route_db_queries_per_request_15m (see docs/db-query-ratio.md). Monitoring only; background DB work is not included."
+
+- name: obs-website-edge
+  interval: 30s
+  rules:
+  - alert: F4_website_edge_metrics_missing
+    expr: max(absent(up{job="traefik-website-edge"} == 1) or absent(traefik_service_requests_total{job="traefik-website-edge"}))
+    for: 5m
+    labels:
+      severity: warning
+      class: F4
+      host: contabo-c
+    annotations:
+      summary: "Website Traefik metrics missing on contabo-c"
+      description: "Check the WireGuard scrape, metrics forwarder and the configured website service label."
+  - alert: F4_website_edge_5xx_ratio
+    expr: |
+      (
+        sum(increase(traefik_service_requests_total{job="traefik-website-edge",code=~"5.."}[5m]))
+        /
+        sum(increase(traefik_service_requests_total{job="traefik-website-edge"}[5m]))
+      ) > 0.02
+      and sum(increase(traefik_service_requests_total{job="traefik-website-edge",code=~"5.."}[5m])) >= 5
+    for: 2m
+    keep_firing_for: 5m
+    labels:
+      severity: warning
+      class: F4
+      host: contabo-c
+    annotations:
+      summary: "Website Traefik backend 5xx ratio is elevated on contabo-c"
+      description: "The website service exceeded 2% 5xx with at least five errors over five minutes. Check the website backend and independent public probes."

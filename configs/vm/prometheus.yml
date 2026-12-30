@@ -85,6 +85,16 @@ scrape_configs:
   # blackbox-https-auth job with the auth-redirect module below.
   # agent-hub-vm has no public :443 (HTTP :80 only, covered by the node job +
   # hub.dtcdev.click TLS leg), so it is deliberately not probed here.
+  # DataTalks.Club direct edge metrics, visible only to contabo-obs via WireGuard.
+  - job_name: traefik-website-edge
+    static_configs:
+      - targets: ["10.100.0.2:18082"]
+        labels: { host: contabo-c, proxy: coolify-proxy }
+    metric_relabel_configs:
+      - source_labels: [__name__, service]
+        regex: 'traefik_service_(requests_total|server_up);http-0-nax9srpks6z7w1jgpebiuwuov3-web-2567@docker'
+        action: keep
+
   - job_name: blackbox-https
     scrape_interval: 15s
     metrics_path: /probe
@@ -102,6 +112,9 @@ scrape_configs:
       - targets:
         - https://aishippinglabs.com/ping
         labels: { host: contabo-b, prober: blackbox }
+      - targets:
+        - https://www.datatalks.club/
+        labels: { host: contabo-c, prober: blackbox }
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
