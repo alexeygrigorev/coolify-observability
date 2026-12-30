@@ -59,7 +59,7 @@ groups:
   # mounts (fstype !~ tmpfs|overlay|squashfs|vfat|fuse.* per intake).
   # DiskFreeLow warn <15% free 10m; DiskFreeCritical <8% 5m; DiskFillsIn24h
   # predict_linear 6h trend, 24h horizon AND free <40%, 30m; inodes warn <10% /
-  # crit <5%; per-host NodeExporterAbsent for contabo-ci, contabo-b, hetzner, agent-hub-vm.
+  # crit <5%; per-host NodeExporterAbsent for contabo-ci, contabo-b, hetzner.
   # host/mountpoint labels propagate from the scraped series (prometheus.yml
   # sets host per target); drill=true + *_canary route dev@ only (t1493u AC3),
   # everything real routes to prod-real (alexey@ + dev@). Never mute real alerts.
@@ -170,17 +170,6 @@ groups:
     annotations:
       summary: "A2 node_exporter absent/down on hetzner"
       description: "No up{job=node} series or up==0 for hetzner for 5m. Host or SSH tunnel/agent down; disk guard blind on this host."
-  # t4280u AC2: agent-hub-vm (GCP Hub VM) telemetry blind-spot closure.
-  - alert: A2_node_exporter_absent
-    expr: absent(up{job="node",host="agent-hub-vm"}) or up{job="node",host="agent-hub-vm"} == 0
-    for: 5m
-    labels:
-      severity: warning
-      class: A2
-      host: agent-hub-vm
-    annotations:
-      summary: "A2 node_exporter absent/down on agent-hub-vm"
-      description: "No up{job=node} series or up==0 for agent-hub-vm for 5m. Host or Caddy /node-metrics endpoint down; disk/RAM/CPU guards blind on this host."
   # Live probe 2026-10-26: node_exporter does not expose /tmp/obs-a2 tmpfs (no series after 35s),
   # so the real tmpfs canary cannot fire. Synthetic canary proves vmalert->AM->dev@ path for A2 class.
   - alert: A2_disk_canary

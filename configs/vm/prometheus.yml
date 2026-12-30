@@ -31,12 +31,6 @@ scrape_configs:
       # 9102 not 9101: 9101 is contabo-a's own cadvisor.
       - targets: ["127.0.0.1:9102"]
         labels: { host: hetzner }
-      # t4280u AC2: agent-hub-vm node_exporter via the allowlisted Caddy
-      # /node-metrics handle (no public :9100; see agent-hub deploy/hub.caddy).
-      # metrics_path stays job-default (/metrics); the per-target
-      # __metrics_path__ label keeps the series on job="node".
-      - targets: ["agent-hub-vm.dtcdev.click:80"]
-        labels: { host: agent-hub-vm, __metrics_path__: /node-metrics }
 
   - job_name: cadvisor
     scrape_interval: 30s
@@ -83,8 +77,6 @@ scrape_configs:
   # certificate.datatalks.club serves its SPA at /index.html (root is a
   # CloudFront/S3 403); mod.dtcdev.click answers 302 and lives in the
   # blackbox-https-auth job with the auth-redirect module below.
-  # agent-hub-vm has no public :443 (HTTP :80 only, covered by the node job +
-  # hub.dtcdev.click TLS leg), so it is deliberately not probed here.
   # DataTalks.Club direct edge metrics, visible only to contabo-obs via WireGuard.
   - job_name: traefik-website-edge
     static_configs:
