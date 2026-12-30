@@ -38,6 +38,7 @@ groups:
 # website + course platform (apex datatalks.club, contabo-a),
 # AISL (aishippinglabs.com, contabo-b), Relay (relay.datatalks.club,
 # contabo-b), slack-mod-app (mod.dtcdev.click, contabo-a).
+# Agent Hub (hub.dtcdev.click, contabo-b edge) is in UF_app_5xx_any only.
 # App comes from the request host (always exact). Flow comes from the path;
 # flow names are app-unique except shared /accounts/* and /events/*/register
 # shapes, which resolve to the website taxonomy (host/app labels still name
@@ -102,12 +103,13 @@ groups:
       traefik_access
       | filter status:>=500
       | filter status:<600
-      | filter request_host:~"^(www\\.)?datatalks\\.club$|^(www\\.)?aishippinglabs\\.com$|^relay\\.datatalks\\.club$|^mod\\.dtcdev\\.click$"
+      | filter request_host:~"^(www\\.)?datatalks\\.club$|^(www\\.)?aishippinglabs\\.com$|^relay\\.datatalks\\.club$|^mod\\.dtcdev\\.click$|^hub\\.dtcdev\\.click$"
       | copy request_host as app
       | replace_regexp ("^(www\\.)?datatalks\\.club$", "website") at app
       | replace_regexp ("^(www\\.)?aishippinglabs\\.com$", "aisl") at app
       | replace_regexp ("^relay\\.datatalks\\.club$", "relay") at app
       | replace_regexp ("^mod\\.dtcdev\\.click$", "slack-mod-app") at app
+      | replace_regexp ("^hub\\.dtcdev\\.click$", "hub") at app
       | stats by (host, app, drill) count() as err_count
       | filter err_count:>=10
     labels:

@@ -484,3 +484,12 @@ def test_docker_replay_cadvisor_degraded_20261212(drill_stack):
     firing = eventually(lambda: _query(f4_expr, "replay-outage-host"), timeout=20)
     assert firing[0]["metric"]["host"] == "replay-outage-host"
     assert _query(degraded_expr, "replay-outage-host") == []
+
+
+def test_app_5xx_covers_agent_hub():
+    text = (Path(__file__).resolve().parents[1] / "configs/vmalert/rules-vl.yml").read_text()
+    flow, app = text.split("- alert: UF_app_5xx_any")
+    app = app.split("\n- name:")[0]
+    assert r"|^hub\\.dtcdev\\.click$" in app
+    assert r'replace_regexp ("^hub\\.dtcdev\\.click$", "hub") at app' in app
+    assert "hub\\\\.dtcdev" not in flow.split("- alert: UF_user_flow_5xx")[1]
