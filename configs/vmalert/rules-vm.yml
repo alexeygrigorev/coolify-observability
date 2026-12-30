@@ -487,6 +487,7 @@ groups:
   #   aisl w3mxfr6wzjnpg3hqaw3y0obq (contabo-b)
   #   relay oascx5kjeimc0ivpttag9z3q (contabo-b)
   #   slack-mod-app hrnxnzjrogoulxzotrymwjx4 (contabo-a)
+  #   dapier dapier@file, Compose container dapier-dapier-api-N (not in Coolify)
   # The health leg (not traefik_service_server_up) is deliberate: single-
   # backend services expose NO server_up series at all (verified live on
   # https-0-hrnx), so a pure server_up rule would false-positive on healthy
@@ -547,6 +548,18 @@ groups:
         and on (host)
         (max by (host) (up{job="cadvisor"}) == 1)
       )
+      or
+      (
+        (
+          (label_replace(sum by (host, service, drill) (increase(traefik_router_requests_total{service="dapier@file"}[30m])), "app", "dapier", "service", ".*") > 0)
+          unless on (host, app, drill)
+          (label_replace(count by (host, name, drill) (container_health_state{name=~"dapier-dapier-api-.*"} == 1), "app", "dapier", "name", ".*") > 0)
+        )
+        unless on (host, app, drill)
+        (label_replace(max by (host, service, drill) (traefik_service_server_up{service="dapier@file"} == 1), "app", "dapier", "service", ".*"))
+        and on (host)
+        (max by (host) (up{job="cadvisor"}) == 1)
+      )
     for: 3m
     keep_firing_for: 5m
     labels:
@@ -588,6 +601,23 @@ groups:
     annotations:
       summary: "F4 elevated 5xx rate on {{ $labels.router }} at {{ $labels.host }}"
       description: "Traefik has served more than 1 502/503/504 response per second for at least 1m. Check backend health and host pressure."
+  # Dapier's 5xx. UF_user_flow_5xx reads access logs, and Dapier's router writes none
+  # because its paths and queries hold tokens. So this uses Traefik's counter, with the
+  # same limit: 3 in 5 minutes. Every path there is a webhook, sign-in or API call.
+  # Keep the text dapier-api-5xx in the summary: the dev@ workflow wakes Developer on it.
+  - alert: UF_dapier_5xx
+    expr: |
+      label_replace(
+        sum by (host, drill) (increase(traefik_router_requests_total{router="dapier@file",code=~"5.."}[5m])),
+        "app", "dapier", "", "") >= 3
+    keep_firing_for: 5m
+    labels:
+      severity: critical
+      class: UF
+      user_facing: "true"
+    annotations:
+      summary: "dapier-api-5xx: {{ $labels.app }} returned 5xx on {{ $labels.host }}"
+      description: "Dapier returned 3 or more HTTP 5xx responses in 5m on {{ $labels.host }}. Its log has no paths in Traefik: read the dapier-api container's log. Dapier delivers mail for dev@, so this mail can be late."
   - alert: F4_cpu_pressure_high
     expr: |
       (

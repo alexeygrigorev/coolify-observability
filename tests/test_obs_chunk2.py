@@ -32,6 +32,7 @@ APP_HASHES = {
     "aisl": ("w3mxfr6wzjnpg3hqaw3y0obq",),
     "relay": ("oascx5kjeimc0ivpttag9z3q",),
     "slack-mod-app": ("hrnxnzjrogoulxzotrymwjx4",),
+    "dapier": ("dapier@file", "dapier-dapier-api-"),
 }
 
 

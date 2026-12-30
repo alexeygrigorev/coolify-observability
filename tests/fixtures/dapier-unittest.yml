@@ -1,0 +1,58 @@
+rule_files:
+  - ../../configs/vmalert/rules-vm.yml
+
+evaluation_interval: 30s
+
+tests:
+  # contabo-b: 1 request a minute fails. contabo-x: a healthy API and 2 failures in all.
+  - interval: 30s
+    input_series:
+      - series: 'traefik_router_requests_total{host="contabo-b",router="dapier@file",service="dapier@file",code="502"}'
+        values: '0 0 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10'
+      - series: 'up{host="contabo-b",job="cadvisor"}'
+        values: '1x21'
+      - series: 'container_health_state{host="contabo-b",name="dapier-dapier-api-1"}'
+        values: '0x21'
+      # Another healthy service of the project is no backend.
+      - series: 'container_health_state{host="contabo-b",name="dapier-dapier-worker-1"}'
+        values: '1x21'
+      - series: 'traefik_router_requests_total{host="contabo-x",router="dapier@file",service="dapier@file",code="200"}'
+        values: '0+5x21'
+      - series: 'traefik_router_requests_total{host="contabo-x",router="dapier@file",service="dapier@file",code="500"}'
+        values: '0 0 1 1 2x17'
+      - series: 'up{host="contabo-x",job="cadvisor"}'
+        values: '1x21'
+      - series: 'container_health_state{host="contabo-x",name="dapier-dapier-api-1"}'
+        values: '1x21'
+      - series: 'container_start_time_seconds{host="contabo-b",name="dapier-dapier-api-1"}'
+        values: '100 130 160+0x19'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: obs-f4-infra-health
+        alertname: UF_dapier_5xx
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: obs-f4-infra-health
+        alertname: UF_dapier_5xx
+        exp_alerts:
+          - exp_labels: {host: contabo-b, app: dapier, severity: critical, class: UF, user_facing: "true"}
+            exp_annotations:
+              summary: "dapier-api-5xx: dapier returned 5xx on contabo-b"
+              description: "Dapier returned 3 or more HTTP 5xx responses in 5m on contabo-b. Its log has no paths in Traefik: read the dapier-api container's log. Dapier delivers mail for dev@, so this mail can be late."
+      - eval_time: 8m
+        groupname: obs-f4-infra-health
+        alertname: F4_prod_service_no_healthy_backend
+        exp_alerts:
+          - exp_labels: {host: contabo-b, app: dapier, service: dapier@file, severity: critical, class: F4, user_facing: "true"}
+            exp_annotations:
+              summary: "F4 dapier has no healthy backends on contabo-b (service dapier@file)"
+              description: "Production app dapier (service dapier@file) on contabo-b had Traefik traffic in the last 30m but reports zero healthy Docker containers for 1m. Check the app, proxy, and recent deploy; users are seeing 5xx via catchall."
+      # The filter for test containers (dapier-address-...) does not cover the services.
+      - eval_time: 4m
+        groupname: obs-h5-host-health
+        alertname: H5_container_restart_burst
+        exp_alerts:
+          - exp_labels: {host: contabo-b, name: dapier-dapier-api-1, severity: warning, class: H5}
+            exp_annotations:
+              summary: "H5 repeated container restarts: dapier-dapier-api-1 on contabo-b"
+              description: "The container start time changed more than once in 15m, indicating repeated restarts or recreates. Check Docker events and recent deploys."
