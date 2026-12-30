@@ -685,11 +685,10 @@ groups:
     annotations:
       summary: "H5 TLS certificate expires within 7 days: {{ $labels.instance }}"
       description: "The certificate expiry metric is within 7 days. Renew it immediately."
-  # Backup restore drills and ephemeral CI/rehearsal test containers (Track-4/5
-  # t<N>-* such as t5-staging-pg and dapier-address-<hex>) deliberately recreate
-  # short-lived containers within 15m and are not crash-looping services.
+  # Backup restore drills, Track-N rehearsals, Dapier address tests, and the
+  # Dapier smoke-test stack deliberately restart or recreate short-lived containers.
   - alert: H5_container_restart_burst
-    expr: changes(container_start_time_seconds{name!="",name!="backup-restore-test",name!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|t[0-9]+-.*|dapier-address-[0-9a-f]+"}[15m]) > 1
+    expr: changes(container_start_time_seconds{name!="",name!="backup-restore-test",name!~".*(9gqubsq4lxubaxm27v1mtq9u|avcfd5kwb7cj9r1tx4ygjs6v|qjnpmney8j8ehfuqcmzpjtzt).*|t[0-9]+-.*|dapier-address-[0-9a-f]+|dapier-smoke-.*"}[15m]) > 1
     for: 2m
     labels:
       severity: warning

@@ -12,11 +12,19 @@ tests:
         values: '100 130 160+0x9'
       - series: 'container_start_time_seconds{host="contabo-ci-2",name="dapier-address-cf082135"}'
         values: '100 130 160+0x9'
+      - series: 'container_start_time_seconds{host="contabo-ci-2",name="dapier-smoke-dapier-api-1"}'
+        values: '100 130 160+0x9'
+      - series: 'container_start_time_seconds{host="contabo-ci-2",name="dapier-smoke-aws"}'
+        values: '100 130 160+0x9'
+      - series: 'container_start_time_seconds{host="contabo-ci-2",name="dapier-smoke-pg"}'
+        values: '100 130 160+0x9'
       - series: 'container_start_time_seconds{host="contabo-b",name="t4-proxy-7db74a06"}'
         values: '100 130 160+0x9'
       - series: 'container_start_time_seconds{host="contabo-b",name="backup-restore-test-api"}'
         values: '100 130 160+0x9'
       - series: 'container_start_time_seconds{host="contabo-ci-2",name="coolify-sentinel"}'
+        values: '100 130 160+0x9'
+      - series: 'container_start_time_seconds{host="contabo-ci-2",name="dapier-smokehouse-api"}'
         values: '100 130 160+0x9'
     alert_rule_test:
       - eval_time: 1m30s
@@ -42,4 +50,12 @@ tests:
               class: H5
             exp_annotations:
               summary: "H5 repeated container restarts: coolify-sentinel on contabo-ci-2"
+              description: "The container start time changed more than once in 15m, indicating repeated restarts or recreates. Check Docker events and recent deploys."
+          - exp_labels:
+              host: contabo-ci-2
+              name: dapier-smokehouse-api
+              severity: warning
+              class: H5
+            exp_annotations:
+              summary: "H5 repeated container restarts: dapier-smokehouse-api on contabo-ci-2"
               description: "The container start time changed more than once in 15m, indicating repeated restarts or recreates. Check Docker events and recent deploys."
