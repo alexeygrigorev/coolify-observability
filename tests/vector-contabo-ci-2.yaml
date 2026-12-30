@@ -1,0 +1,70 @@
+tests:
+  - name: proxy access log is reduced to the allowlist on contabo-ci-2
+    inputs:
+      - type: vrl
+        insert_at: proxy_log_route
+        source: |
+          .container_name = "coolify-proxy"
+          .timestamp = now()
+          .message = "{\"ClientHost\":\"203.0.113.7\",\"RequestHost\":\"dev.relay.datatalks.club\",\"RequestPath\":\"/health/?token=secret\",\"DownstreamStatus\":200,\"Duration\":12000,\"request_User-Agent\":\"probe\",\"request_Cookie\":\"secret\"}"
+    outputs:
+      - extract_from: proxy_access_remap
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(length(keys(.)), 11)
+              assert_eq!(.host, "contabo-ci-2")
+              assert_eq!(.fleet, "contabo-coolify")
+              assert_eq!(.message, "traefik_access")
+              assert_eq!(.request_host, "dev.relay.datatalks.club")
+              assert_eq!(.request_path, "/health/")
+              assert_eq!(.status, 200)
+              assert!(!includes(keys(.), "request_Cookie"))
+
+  - name: ephemeral rehearsal postgres container logs are dropped
+    no_outputs_from: [logs_remap]
+    inputs:
+      - type: vrl
+        insert_at: proxy_log_route
+        source: |
+          .container_name = "t5-staging-pg"
+          .timestamp = now()
+          .message = "2026-12-30 06:21:24.917 UTC [1177] ERROR:  permission denied for table items"
+
+  - name: slash-prefixed and future track rehearsal containers are dropped
+    no_outputs_from: [logs_remap]
+    inputs:
+      - type: vrl
+        insert_at: proxy_log_route
+        source: |
+          .container_name = "/t6-window-pg"
+          .timestamp = now()
+          .message = "ERROR:  new row violates row-level security policy for table \"items\""
+
+  - name: dapier-address and backup-restore-test containers are dropped
+    no_outputs_from: [logs_remap]
+    inputs:
+      - type: vrl
+        insert_at: proxy_log_route
+        source: |
+          .container_name = "dapier-address-a7c3a3d9"
+          .timestamp = now()
+          .message = "ERROR: synthetic address test"
+
+  - name: real contabo-ci-2 service container logs continue through logs_remap
+    inputs:
+      - type: vrl
+        insert_at: proxy_log_route
+        source: |
+          .container_name = "coolify"
+          .timestamp = now()
+          .message = "ERROR: real service failure"
+    outputs:
+      - extract_from: logs_remap
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.host, "contabo-ci-2")
+              assert_eq!(.fleet, "contabo-coolify")
+              assert_eq!(.container_name, "coolify")
+              assert_eq!(.message, "ERROR: real service failure")
