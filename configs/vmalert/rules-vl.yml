@@ -19,9 +19,11 @@ groups:
       description: "Drill: stop vector-b on .141 only ≤2m; clear: restart Vector, verify replay. Never stops both Vectors."
   # Exclude ephemeral backup-restore drills and CI/rehearsal test containers
   # (Track-4/5 t<N>-* such as t5-staging-pg and dapier-address-<hex>) whose
-  # negative-case SQL checks deliberately emit expected Postgres ERROR lines.
+  # negative-case SQL checks deliberately emit expected Postgres ERROR lines,
+  # and exclude handled HTTP 404 Not Found client/scanner lines logged at
+  # ERROR level by course_management.observability.events ("type=Http404").
   - alert: A7_log_error_burst
-    expr: '* ERROR container_name:!~"^/?(backup-restore-test|t[0-9]+-.*|dapier-address-[0-9a-f]+)$" | stats by (host) count() as err_count | filter err_count:>50'
+    expr: '* ERROR !"observability exception reported type=Http404" container_name:!~"^/?(backup-restore-test|t[0-9]+-.*|dapier-address-[0-9a-f]+)$" | stats by (host) count() as err_count | filter err_count:>50'
     for: 2m
     labels:
       severity: warning

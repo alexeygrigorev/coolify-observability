@@ -1,10 +1,15 @@
-"""A7_log_error_burst (VL) + contabo-ci-2 Vector exclusion for ephemeral rehearsal containers.
+"""A7_log_error_burst (VL) noise exclusions + contabo-ci-2 Vector exclusion.
 
-Regression coverage for the 2026-12-30T06:25:55Z false A7_log_error_burst alert
-on contabo-ci-2, where two back-to-back ephemeral `t5-staging-pg` (postgres:16)
-rehearsal containers emitted 1,046 and 1,049 expected negative-test Postgres
-`ERROR:` lines (RLS/ACL denials, unique-constraint checks) across consecutive
-2m evaluation windows while all real services remained healthy.
+Regression coverage for:
+- 2026-12-30T06:25:55Z false A7_log_error_burst alert on contabo-ci-2, where
+  ephemeral `t5-staging-pg` (postgres:16) rehearsal containers emitted >1,000
+  expected negative-test Postgres `ERROR:` lines per 2m window.
+- 2027-01-01T10:37:55Z false A7_log_error_burst alert on contabo-c, where an
+  external anonymous scanner probing bogus `/images/...` and `/blog/...` paths
+  caused rolling website containers (`nax9srpks6z7w1jgpebiuwuo-*` and
+  `d18vjytnnuq6xyzi71ulnnhk-*`) to emit >500 `course_management.observability.events`
+  `ERROR` lines per minute with `"message":"observability exception reported type=Http404"`
+  while all public endpoints and real user requests returned 200 OK.
 """
 from __future__ import annotations
 
@@ -32,7 +37,7 @@ def _a7_rule(alert_name: str) -> dict:
 
 
 @pytest.mark.no_drill_stack
-def test_a7_log_error_burst_excludes_ephemeral_rehearsal_and_restore_containers():
+def test_a7_log_error_burst_excludes_ephemeral_rehearsal_and_http404_scanner_noise():
     group = _a7_group()
     assert group["type"] == "vlogs"
     assert group["interval"] == "2m"
@@ -46,6 +51,7 @@ def test_a7_log_error_burst_excludes_ephemeral_rehearsal_and_restore_containers(
     assert burst["labels"] == {"severity": "warning", "class": "A7"}
     expr = burst["expr"]
     assert "* ERROR" in expr
+    assert '!"observability exception reported type=Http404"' in expr
     assert 'container_name:!~"^/?(backup-restore-test|t[0-9]+-.*|dapier-address-[0-9a-f]+)$"' in expr
     assert "stats by (host) count() as err_count" in expr
     assert "filter err_count:>50" in expr
@@ -173,3 +179,99 @@ def test_docker_replay_a7_contabo_ci_2_rehearsal_burst(drill_stack):
     firing = eventually(_both_firing, timeout=20)
     assert firing["contabo-ci-2-replay"] == 55
     assert firing["contabo-ci-2-nocontainer"] == 55
+
+
+def test_docker_replay_a7_contabo_c_http404_scanner_burst(drill_stack):
+    """Replay the 2027-01-01T10:33-10:42Z contabo-c website Http404 scanner burst against VictoriaLogs."""
+    from conftest import eventually
+
+    burst_expr = "_time:2m " + _a7_rule("A7_log_error_burst")["expr"]
+
+    # Phase 1: >50 handled Http404 scanner hits across both rolling website
+    # containers + 10 real unhandled ValueError lines (below 50) -> silent.
+    scanner_lines = [
+        {
+            "_msg": json.dumps(
+                {
+                    "timestamp": "2027-01-01T10:34:00.274+00:00",
+                    "level": "ERROR",
+                    "logger": "course_management.observability.events",
+                    "message": "observability exception reported type=Http404",
+                    "request_id": f"scanner-{cname}-{i}",
+                    "correlation_id": f"scanner-{cname}-{i}",
+                    "source": "django.request",
+                    "exception_type": "Http404",
+                    "traceback": [
+                        {"file": "base.py", "line": 198, "function": "_get_response"},
+                        {"file": "public_views.py", "line": 3418, "function": "media"},
+                    ],
+                }
+            ),
+            "host": "contabo-c-replay",
+            "container_name": cname,
+        }
+        for cname in (
+            "nax9srpks6z7w1jgpebiuwuo-20270101T090717",
+            "d18vjytnnuq6xyzi71ulnnhk-20270101T090837",
+        )
+        for i in range(60)
+    ] + [
+        {
+            "_msg": json.dumps(
+                {
+                    "timestamp": "2027-01-01T10:34:01.000+00:00",
+                    "level": "ERROR",
+                    "logger": "course_management.observability.events",
+                    "message": "observability exception reported type=ValueError",
+                    "request_id": f"real-err-{i}",
+                    "source": "django.request",
+                    "exception_type": "ValueError",
+                }
+            ),
+            "host": "contabo-c-replay",
+            "container_name": "d18vjytnnuq6xyzi71ulnnhk-20270101T090837",
+        }
+        for i in range(10)
+    ]
+    _inject_vl(scanner_lines)
+    eventually(
+        lambda: [
+            r
+            for r in _query_vl('_time:2m host:"contabo-c-replay" ERROR | stats count() as c')
+            if int(r["c"]) >= 130
+        ]
+        or None,
+        timeout=20,
+    )
+    time.sleep(1)
+    assert [r for r in _query_vl(burst_expr) if r.get("host") == "contabo-c-replay"] == []
+
+    # Phase 2: >50 real unhandled website exceptions (non-Http404) must still fire A7_log_error_burst.
+    real_website_errors = [
+        {
+            "_msg": json.dumps(
+                {
+                    "timestamp": "2027-01-01T10:35:00.000+00:00",
+                    "level": "ERROR",
+                    "logger": "course_management.observability.events",
+                    "message": "observability exception reported type=OperationalError",
+                    "request_id": f"db-err-{i}",
+                    "source": "django.request",
+                    "exception_type": "OperationalError",
+                }
+            ),
+            "host": "contabo-c-replay",
+            "container_name": "nax9srpks6z7w1jgpebiuwuo-20270101T090717",
+        }
+        for i in range(45)
+    ]
+    _inject_vl(real_website_errors)
+
+    def _contabo_c_firing():
+        rows = {r.get("host"): int(r["err_count"]) for r in _query_vl(burst_expr)}
+        if rows.get("contabo-c-replay", 0) >= 55:
+            return rows
+        return None
+
+    firing = eventually(_contabo_c_firing, timeout=20)
+    assert firing["contabo-c-replay"] == 55
